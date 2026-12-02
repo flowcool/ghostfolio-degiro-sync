@@ -36,3 +36,5 @@ select explicit `https://api.bitwarden.eu` and `https://identity.bitwarden.eu`
 endpoints; a web-vault hostname alone is not a self-hosted API origin. Other HTTPS
 origins retain the CLI's self-hosted server behavior. This is an adapter mapping,
 not a transport redirect or an operator TLS override.
+
+Files and directories written under the config and state roots are group-readable: directories mode 0750, files mode 0640, process umask 027 (set by `entrypoint.sh`). Self-checks accept 0600/0700 and 0640/0750 and reject group write and any access for others. Run the container with a dedicated primary group so a backup reader in that group can read the roots. The temporary Bitwarden CLI state directory above stays mode 0700 on tmpfs; it holds vault session data and is outside the config and state roots.

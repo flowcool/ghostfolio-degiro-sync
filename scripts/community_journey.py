@@ -152,7 +152,7 @@ def main():
             data = json.loads(plan.read_text())
             assert {row["type"] for row in data["activities"]} == {"SELL", "DIVIDEND", "FEE"}
             assert data["rolling_verified"] and not data["history_verified"] and data["cash"] == 12.3
-            assert plan.stat().st_mode & 0o777 == 0o600
+            assert plan.stat().st_mode & 0o777 == 0o640
             assert not list(state.glob("*.yaml")), "Simulation persisted financial coverage"
             assert vault_calls == ["config", "login", "unlock", "sync", "get", "logout"] * 2
             assert all(method == "GET" or path.endswith("/auth/anonymous") for method, path in http_calls

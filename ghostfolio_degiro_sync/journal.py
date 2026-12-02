@@ -32,6 +32,7 @@ def write_journal(journal: Journal) -> Any:
     if len(content.encode("utf-8")) > 1_000_000:
         raise RuntimeError("Synchronization journal exceeds state budget")
     descriptor, temporary = tempfile.mkstemp(dir=journal["directory"], prefix=".intent-")
+    os.fchmod(descriptor, 0o640)
     try:
         with os.fdopen(descriptor, "w") as output:
             output.write(content)
@@ -51,7 +52,7 @@ def write_journal(journal: Journal) -> Any:
 def private_state_file(descriptor: Any) -> Any:
     info = os.fstat(descriptor)
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-            or info.st_mode & 0o077 or info.st_nlink != 1):
+            or info.st_mode & 0o027 or info.st_nlink != 1):
         raise RuntimeError("Unsafe private sync state file")
 
 
@@ -63,7 +64,7 @@ def account_journal(config: Any) -> Iterator[Journal]:
         raise RuntimeError("Live synchronization requires private STATE_DIR")
     directory = Path(directory)
     info = directory.lstat()
-    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077):
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o027):
         raise RuntimeError("Unsafe private STATE_DIR")
     owner = {"host": config_module.validate_ghost_host(config.get("ghost_host")),
              "source": identity_module.broker_identity(config.get("source_account")), "target": config.get("target_account")}
@@ -72,7 +73,7 @@ def account_journal(config: Any) -> Iterator[Journal]:
     # Serialize by destination even if a second broker source is misconfigured.
     key = hashlib.sha256(json.dumps({"host": owner["host"], "target": owner["target"]},
         sort_keys=True).encode()).hexdigest()
-    descriptor = os.open(directory / (key + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    descriptor = os.open(directory / (key + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640)
     try:
         private_state_file(descriptor)
         try:
@@ -251,7 +252,7 @@ def read_private_evidence(path: Any, expected_digest: Any) -> Any:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         info = os.fstat(descriptor)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > 2_000_000):
+                or info.st_mode & 0o027 or info.st_nlink != 1 or info.st_size > 2_000_000):
             raise RuntimeError("Unsafe prospective evidence file")
         with os.fdopen(descriptor, "rb") as stream:
             descriptor = None

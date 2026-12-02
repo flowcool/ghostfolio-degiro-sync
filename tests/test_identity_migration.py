@@ -65,8 +65,8 @@ def test_preview_preserves_inputs_and_compares_full_selection(tmp_path, snapshot
     assert manifest['selection_proof']['before'] == manifest['selection_proof']['after']
     assert len(manifest['replacements']) == 3
     assert all(p.read_bytes() == data for p, data in before.items())
-    assert (tmp_path / 'first').stat().st_mode & 0o777 == 0o700
-    assert (tmp_path / 'first/manifest.yaml').stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / 'first').stat().st_mode & 0o777 == 0o750
+    assert (tmp_path / 'first/manifest.yaml').stat().st_mode & 0o777 == 0o640
 
 
 @pytest.mark.parametrize('change,status', [('old','unproven'), ('amount','conflicting'),

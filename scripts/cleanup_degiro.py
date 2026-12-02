@@ -22,7 +22,7 @@ def main(argv=None):
         body = json.loads(Path(args.snapshot).read_text())
         manifest = yaml.safe_load(Path(args.manifest).read_text())
         result = ghostfolio_module.cleanup_preflight(body, manifest)
-        descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
         with os.fdopen(descriptor, 'w') as output:
             descriptor = None
             yaml.safe_dump(result, output, sort_keys=True)

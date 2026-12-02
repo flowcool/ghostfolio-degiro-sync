@@ -466,7 +466,7 @@ def test_prepare_command_publishes_only_after_validating_and_refuses_overwrite(e
     assert sync_module.prospective_opening_context(journal_module.load_prospective_evidence(output, digest),
         {"source_account": "123", "target_account": "target-a"}, MAPPING, QUOTES)["quantities"] == {
             ("target-a", "TEST"): 10}
-    assert output.stat().st_mode & 0o777 == 0o600
+    assert output.stat().st_mode & 0o777 == 0o640
     unchanged = output.read_bytes()
     assert prepare_cutover.main(args) == 1
     assert output.read_bytes() == unchanged
@@ -540,7 +540,7 @@ def test_read_only_capture_publishes_private_candidates_without_financial_writes
     assert len(calls) == 2
     for name in ('broker', 'destination'):
         path = output / (name + '.json')
-        assert path.is_file() and path.stat().st_mode & 0o777 == 0o600
+        assert path.is_file() and path.stat().st_mode & 0o777 == 0o640
     before = (output / 'broker.json').read_bytes()
     raw_target = (output / 'destination.json').read_bytes()
     assert raw_target == json.dumps(json.loads(raw_target), separators=(',', ':')).encode()
