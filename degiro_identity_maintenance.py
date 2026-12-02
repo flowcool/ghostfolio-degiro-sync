@@ -67,14 +67,14 @@ def publish_private(output, files, inputs):
     require(not target.exists(), 'Output already exists')
     with tempfile.TemporaryDirectory(prefix='.identity-preview-', dir=target.parent) as staging:
         stage = Path(staging) / 'review'
-        stage.mkdir(mode=448)
+        stage.mkdir(mode=0o750)
         for name, data in files.items():
-            descriptor = os.open(stage / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 384)
+            descriptor = os.open(stage / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
             with os.fdopen(descriptor, 'wb') as stream:
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
-        target.mkdir(mode=448, parents=False, exist_ok=False)
+        target.mkdir(mode=0o750, parents=False, exist_ok=False)
         try:
             stage.rename(target)
         except OSError:
@@ -480,14 +480,14 @@ def journal_lock(path, evidence):
     from ghostfolio_degiro_sync.journal import private_state_file
     path = safe_path(Path(path))
     info = path.parent.stat()
-    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o027,
             'Unsafe journal directory')
     lock_path = safe_path(Path(str(path) + '.lock'))
     for target in (path, lock_path):
         for source in evidence:
             require(not source.is_relative_to(target) and not target.is_relative_to(source)
                     and (not target.exists() or not target.samefile(source)), 'Journal overlaps evidence')
-    descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o640)
     try:
         private_state_file(descriptor)
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -549,7 +549,7 @@ def apply(inputs, manifest, manifest_sha256, approval, approval_sha256, journal,
             record = {'schema': 'degiro-migration-journal-v1', 'host': host,
                 'manifest_sha256': manifest_sha256, 'approval_sha256': approval_sha256,
                 'scope': reviewed['scope'], 'state_dir': permit['state_dir'], 'status': 'prepared', 'rows': records}
-            file = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            file = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
             os.close(file)
             persist(path, record)
             def check(written=None):

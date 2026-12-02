@@ -87,7 +87,7 @@ A private version 1 YAML manifest binds one DEGIRO account, one Ghostfolio accou
 a precise aware cutover instant, the verified ISIN-to-Yahoo mapping and two private
 JSON captures through SHA256 digests. `CUTOVER_SHA256` separately pins the manifest:
 changing either the manifest or an attachment requires explicit revalidation.
-Files must be owned regular mode 0600 files, without final symlinks or hard links,
+Files must be owned regular files of mode 0640 (0600 accepted), without final symlinks or hard links,
 and each attachment is bounded to 2MB. Original captures are never overwritten.
 
 The broker capture contains the normal raw snapshot, including every held stock's
@@ -140,7 +140,7 @@ The directory must be new. The command uses existing read-only broker operations
 and Ghostfolio account/activities GETs, then logs out. It sends no financial writes
 and does not activate synchronization. On success it prints `CUTOVER_SHA256`;
 on failure, retained files remain unapproved evidence. Keep the directory at the
-same path. The mapping input must be mode 0600, like the private captures.
+same path. The mapping input must be mode 0640 or 0600, like the private captures.
 
 Existing captures can also be validated offline with `prepare_cutover.py`:
 provide `--broker`, `--destination`, `--mapping` and each corresponding
@@ -160,7 +160,7 @@ export CUTOVER_SHA256=the_verified_manifest_digest
 export DRY_RUN=1
 ```
 
-Provide an existing owned mode 0700 `STATE_DIR`, including for prospective DRY_RUN.
+Provide an existing owned mode 0750 (0700 accepted) `STATE_DIR`, including for prospective DRY_RUN.
 The account lock covers reads and dispatch, and an unresolved durable import or
 cash intent blocks prospective verification. Run the existing command:
 

@@ -68,10 +68,10 @@ def private_directory(output):
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = child
-        os.mkdir(path.name, mode=0o700, dir_fd=fd)
+        os.mkdir(path.name, mode=0o750, dir_fd=fd)
         result = os.open(path.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
         try:
-            os.fchmod(result, 0o700)
+            os.fchmod(result, 0o750)
             os.fsync(fd)
             return result
         except BaseException:
@@ -85,9 +85,9 @@ def publish(fd, name, body, replace=False):
     """Durable private staging. Responses use no-replace publication."""
     temporary = ".pending-" + uuid4().hex
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                         0o600, dir_fd=fd)
+                         0o640, dir_fd=fd)
     with os.fdopen(descriptor, "wb") as stream:
-        os.fchmod(stream.fileno(), 0o600)
+        os.fchmod(stream.fileno(), 0o640)
         stream.write(body)
         stream.flush()
         os.fsync(stream.fileno())
@@ -395,7 +395,7 @@ def open_archive_directory(path):
             os.close(fd)
             fd = child
         info = os.fstat(fd)
-        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) not in (0o700, 0o750):
             raise RuntimeError("unsafe_archive_directory")
         return fd
     except BaseException:
@@ -413,7 +413,7 @@ def read_archive_file(fd, name, limit, expected_hash, expected_size=None):
     try:
         info = os.fstat(descriptor)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                or stat.S_IMODE(info.st_mode) not in (0o600, 0o640) or info.st_nlink != 1):
             raise RuntimeError("unsafe_private_file")
         if info.st_size > limit:
             raise RuntimeError("file_size_limit")

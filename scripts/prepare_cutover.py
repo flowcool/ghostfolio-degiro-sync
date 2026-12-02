@@ -34,7 +34,7 @@ def capture(output, config, from_date=None):
     root = Path(output).resolve()
     paths = {name: adapter.snapshot_destination(root / (name + ".json"))
         for name in ("broker", "destination")}
-    root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    root.mkdir(mode=0o750, parents=True, exist_ok=False)
     ghostfolio_module.authenticate_ghostfolio(config)
     def destination():
         target = {"id": config["target_account"], "currency": "EUR"}
@@ -72,9 +72,9 @@ def prepare(args):
     sync_module.prospective_opening_context({"manifest": manifest, "captures": captures},
         {"source_account": args.source_account, "target_account": args.target_account}, mapping, quotes)
     destination = adapter.snapshot_destination(args.output)
-    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    destination.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
     raw = yaml.safe_dump(manifest, sort_keys=True).encode()
-    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
     with os.fdopen(descriptor, "wb") as stream:
         stream.write(raw)
         stream.flush()

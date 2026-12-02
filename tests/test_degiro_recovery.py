@@ -60,7 +60,7 @@ def test_intent_is_private_and_durable_before_dispatch(config, snapshot):
     assert document(config)['pending'] is None
     assert len(document(config)['resolved']) == 3
     for path in Path(config['state_dir']).iterdir():
-        assert path.stat().st_mode & 0o777 == 0o600
+        assert path.stat().st_mode & 0o777 == 0o640
 
 
 def test_lost_response_restart_never_dispatches_again(config, snapshot):

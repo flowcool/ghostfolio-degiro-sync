@@ -80,10 +80,10 @@ def snapshot_destination(destination: Any) -> Any:
 
 def save_private_snapshot(data: Any, destination: Any, compact: Any=False) -> Any:
     destination = snapshot_destination(destination)
-    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    destination.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
     encoded = json.dumps(redact_auth_fields(data), indent=None if compact else 2,
         separators=(",", ":") if compact else None, allow_nan=False).encode()
-    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
     with os.fdopen(descriptor, "wb") as stream:
         stream.write(encoded)
 

@@ -52,8 +52,8 @@ def test_review_plan_preserves_financial_proposal_and_private_permissions(propos
     data = json.loads(destination.read_text())
     assert data["activities"] == proposal["proposed"] and data["cash"] == 42.5
     assert data["history_verified"] is False and data["rolling_verified"] is True
-    assert destination.stat().st_mode & 0o777 == 0o600
-    assert destination.parent.stat().st_mode & 0o777 == 0o700
+    assert destination.stat().st_mode & 0o777 == 0o640
+    assert destination.parent.stat().st_mode & 0o777 == 0o750
     assert not {"credentials", "session", "password", "totp", "token"} & set(data)
 
 
@@ -146,7 +146,7 @@ def test_ghost_account_discovery_is_get_only_private_and_without_broker(monkeypa
     assert len(calls) == 1
     assert json.loads(destination.read_text()) == {"accounts": [
         {"id": "target-uuid", "name": "Test", "currency": "EUR"}]}
-    assert destination.stat().st_mode & 0o777 == 0o600
+    assert destination.stat().st_mode & 0o777 == 0o640
 
 
 def test_existing_discovery_output_refused_before_auth(monkeypatch, tmp_path):

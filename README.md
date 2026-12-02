@@ -113,7 +113,7 @@ Start with `DRY_RUN=1` and an empty `CRON`. In Portainer, use absolute host path
 | `GHOST_ACCOUNT_ID` | Destination account UUID | Required | Select the intended EUR account; discover below if unknown |
 | `GHOST_NETWORK` | Existing Docker network | Required | Must reach the configured Ghostfolio hostname |
 | `DEGIRO_MAPPING_PATH` | Host mapping file | `./mapping.yaml` | Verify every ISIN, Yahoo ticker and quote currency; readable by UID 10001 |
-| `DEGIRO_STATE_PATH` | Persistent journal directory | `./state` | Owned by UID/GID 10001, mode 0700; include in backups |
+| `DEGIRO_STATE_PATH` | Persistent journal directory | `./state` | Owned by UID/GID 10001, mode 0750 (0700 accepted); include in backups |
 | `DRY_RUN` | Financial simulation | `1` | Keep enabled until proposals are reviewed; `0` permits financial writes |
 | `CRON` | Schedule | Empty: run once | After a manual simulation, `'15 6 * * *'` runs daily at 06:15 |
 | `RESTART_POLICY` | Docker restart policy | `no` | With `CRON`, set `unless-stopped` to restart the scheduler after a crash or host reboot |
@@ -149,7 +149,7 @@ Prepare the mounts, using your configured host paths if different:
 mkdir -p state
 chmod 600 mapping.yaml
 sudo chown 10001:10001 mapping.yaml state
-sudo chmod 700 state
+sudo chmod 750 state
 # If using a local .env:
 chmod 600 .env
 ```
@@ -194,7 +194,7 @@ INFO: Rolling 90-day contract verified; historical completeness and basis remain
 
 Review dates, tickers, quantities, prices, fees and cash against DEGIRO and Ghostfolio. `already_imported` counts unchanged canonical activities, `manual_match` matching manual entries, and `duplicate_candidate` repeated normalized candidates. Counts cover activity candidates, not every broker cash row. Zero accepted is expected: no financial write is sent. Logs contain financial details; keep them private.
 
-No report is created automatically. Optionally add `--plan-output /state/first-plan.json` for the exact proposal, period, cash before/after and exclusion counts in a private JSON file (mode 0600, no overwrites).
+No report is created automatically. Optionally add `--plan-output /state/first-plan.json` for the exact proposal, period, cash before/after and exclusion counts in a private JSON file (mode 0640, no overwrites).
 
 Unknown events, ambiguous matches, mismatched holdings, incomplete statements or uncertain imports block synchronization. Rolling mode verifies the last 90 days, not earlier history or cost basis. Older holdings and corporate actions need separate reconciliation. Cash relationships are characterized for French statements and EUR cash; the unofficial broker API is not a universal history importer. See [synchronization contracts](docs/synchronization.md) and the [cash-yield accounting policy](docs/interest-compensation-policy.md).
 
