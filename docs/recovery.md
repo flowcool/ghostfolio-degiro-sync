@@ -7,7 +7,7 @@ unchanged during this extraction. Every write still records durable intent
 before dispatch; an uncertain result keeps the cash and retry fences active.
 
 Live synchronization requires `STATE_DIR`: an existing persistent directory owned
-by the process UID and mode 0700. For the supported Compose deployment, follow the
+by the process UID and mode 0750 (0700 accepted). For the supported Compose deployment, follow the
 [README mount preparation](../README.md#vault-and-mapping), separate from the
 read-only app and mapping. Full-history DRY_RUN requires no application journal,
 but the state bind-mount source directory must still exist to start the Compose
@@ -29,7 +29,7 @@ The keyed YAML journal contains ownership, one pending intent and resolved-reque
 metadata. Rolling mode additionally stores successful coverage only after full live success, never after DRY_RUN or partial work; see [the rolling contract](prospective-sync.md). Import payloads are keyed by canonical broker comment and contain exact
 activity financial fields; cash payloads contain target and amount. These are
 private financial records, not credentials. Tokens, login data and OTP never enter
-state. Lock/journal files are mode 0600; symlinks, shared permissions and malformed
+state. Lock/journal files are mode 0640; symlinks, shared permissions and malformed
 ownership/state are refused. Atomic replacement fsyncs file and directory before
 dispatch. A crash anywhere after preparation preserves a conservative fence,
 including a crash before HTTP actually starts.
@@ -135,7 +135,7 @@ this recovery boundary.
 `scripts/cleanup_degiro.py` consumes a private complete activities JSON plus a
 private YAML expected manifest containing source_account, target_account and
 activities keyed by canonical broker comment. Each expected DTO has exactly the
-10 canonical fields. It creates a new mode 0600 proposal with exact created IDs
+10 canonical fields. It creates a new mode 0640 proposal with exact created IDs
 and a digest of the input snapshot; it refuses overwrite. Missing, changed,
 duplicate, foreign-owned, redacted or unproved identities stop selection.
 

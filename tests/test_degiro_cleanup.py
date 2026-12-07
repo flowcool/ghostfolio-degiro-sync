@@ -73,7 +73,7 @@ def test_cli_outputs_private_new_file_and_never_overwrites(snapshot, tmp_path, c
     expected.write_text(yaml.safe_dump(manifest))
     argv = ['--snapshot', str(source), '--manifest', str(expected), '--output', str(output)]
     assert cleanup_degiro.main(argv) == 0
-    assert output.stat().st_mode & 0o777 == 0o600
+    assert output.stat().st_mode & 0o777 == 0o640
     previous = output.read_bytes()
     assert cleanup_degiro.main(argv) == 1 and output.read_bytes() == previous
     assert 'DEGIRO#' not in capsys.readouterr().out

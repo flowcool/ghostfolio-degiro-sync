@@ -115,11 +115,11 @@ def test_preservation_exact_bytes_and_boundary_one_login(broker, tmp_path):
             windows.append((step["from_date"], step["to_date"]))
         if step["kind"] == "account_overview":
             assert json.loads(body)["data"]["cashMovements"] == [{"id":0,"type":"CASH_FUND_NAV_CHANGE"},{"id":0,"type":"CASH_FUND_TRANSACTION"},None]
-        assert (output / step["file"]).stat().st_mode & 0o777 == 0o600
+        assert (output / step["file"]).stat().st_mode & 0o777 == 0o640
         assert (output / step["file"]).stat().st_uid == os.geteuid()
     assert windows == [("2000-01-01", "2000-01-03"), ("2000-01-03", "2000-01-04")]
-    assert output.stat().st_mode & 0o777 == 0o700
-    assert (output / "index.yaml").stat().st_mode & 0o777 == 0o600
+    assert output.stat().st_mode & 0o777 == 0o750
+    assert (output / "index.yaml").stat().st_mode & 0o777 == 0o640
     all_bytes = b"".join(p.read_bytes() for p in output.iterdir())
     assert all(s not in all_bytes for s in (b"synthetic-user", b"synthetic-password", b"synthetic-session", b"975310", b"https://"))
     assert sessions[0].degiro_evidence == []
@@ -556,7 +556,7 @@ def test_exclusions_conserve_rows_overlap_and_preserve_inputs(tmp_path, monkeypa
         assert sum(response["type_counts"].values()) == 6
         assert [r["offset"] for r in response["rows"]] == [f"/data/cashMovements/{i}" for i in range(6)]
     assert before == {p.name:p.read_bytes() for p in root.iterdir()}
-    assert (output / "report.yaml").stat().st_mode & 0o777 == 0o600
+    assert (output / "report.yaml").stat().st_mode & 0o777 == 0o640
 
 
 

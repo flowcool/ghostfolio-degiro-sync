@@ -7,7 +7,7 @@ docker compose run --rm degiro-sync --read-only \
   --from-date YYYY-MM-DD --to-date YYYY-MM-DD --output /state/capture.json
 ```
 
-Replace dates and use a new filename every time. Optional `--report-country fr --report-language fr` requests a statement; select the actual account locale. Captures are financial data, written as private mode 0600 files and never overwritten. Keep them outside Git.
+Replace dates and use a new filename every time. Optional `--report-country fr --report-language fr` requests a statement; select the actual account locale. Captures are financial data, written as private mode 0640 files and never overwritten. Keep them outside Git.
 
 The public command uses the pinned container image and environment configured through Compose. Never enable raw connector logging, print authentication responses or export the entire vault for troubleshooting. Capture success does not prove history completeness; unknown categories and ambiguous relationships still block financial synchronization.
 
@@ -65,7 +65,7 @@ account, fetch times, HTTP status, byte count and SHA256. The keyed `steps` reco
 contains durable request intents. Successful financial bodies are HTTP-decoded bytes,
 with numeric text, repeated rows, legacy types and malformed rows unchanged. The
 archive does not merge overlapping windows or certify their coverage. Directory mode
-is 0700; file mode is 0600. Authentication, discovery and logout bodies are excluded.
+is 0750; file mode is 0640. Authentication, discovery and logout bodies are excluded.
 Keep the archive outside Git and preserve it after failure.
 
 Limits: 2–366 days per window, at most 120 windows, 16 MiB per decoded body,
@@ -110,11 +110,11 @@ DEGIRO_IMAGE=ghcr.io/flowcool/ghostfolio-degiro-sync@sha256:4827041d92004d567f00
 
 Inspection does not load credentials or use the network. Do not supply acquisition
 dates, windows or locale options in inspection mode. Use a new output directory
-outside the archive. The report is `report.yaml`, mode 0600 in a mode 0700 directory.
+outside the archive. The report is `report.yaml`, mode 0640 in a mode 0750 directory.
 Source files and their bytes stay unchanged. Existing destinations, overlapping
 input/output paths, symlinks and hardlinks are refused. Input directories must be
-owned by the executing user and mode 0700. Indexed files must be owned regular files
-with mode 0600 and one link. Response basenames must match their response identifier.
+owned by the executing user and mode 0750 (0700 accepted). Indexed files must be owned regular files
+with mode 0640 (0600 accepted) and one link. Response basenames must match their response identifier.
 The index is limited to 2 MiB; the archive's body and total byte limits still apply.
 
 The report binds each response to its identifier, kind, requested dates when present,

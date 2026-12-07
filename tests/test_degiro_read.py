@@ -249,7 +249,7 @@ def test_private_snapshot_redacts_auth_and_refuses_overwrite(tmp_path):
     path = tmp_path / "financial.json"
     adapter.save_private_snapshot({"sessionId": SESSION, "data": {"token": PASSWORD, "amount": 1}}, path)
     assert json.loads(path.read_text()) == {"data": {"amount": 1}}
-    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.stat().st_mode & 0o777 == 0o640
     with pytest.raises(FileExistsError):
         adapter.save_private_snapshot({}, path)
     with pytest.raises(RuntimeError, match="outside Git"):

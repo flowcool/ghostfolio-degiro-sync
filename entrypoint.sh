@@ -1,5 +1,6 @@
 #!/bin/bash
 set -eu
+umask 027
 
 if [ "$#" -gt 0 ] && [[ "$1" != --* ]]; then
     exec "$@"

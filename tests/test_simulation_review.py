@@ -52,7 +52,7 @@ def test_optional_plan_contains_review_context_and_preserves_previous_file(revie
     assert data["exclusions"] == review["exclusions"]
     assert data["period"]["to_date"] and data["period"]["from_date"]
     assert data["period"]["timezone"] == "Europe/Zurich"
-    assert destination.stat().st_mode & 0o777 == 0o600
+    assert destination.stat().st_mode & 0o777 == 0o640
     assert adapter.main(["--sync", "--plan-output", str(destination)]) == 1
     assert destination.read_bytes() == original
 
