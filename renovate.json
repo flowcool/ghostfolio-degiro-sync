@@ -27,8 +27,10 @@
       "minimumReleaseAge": "14 days"
     },
     {
+      "description": "Review PyOTP separately because new releases can reject existing DEGIRO TOTP seeds.",
       "matchManagers": ["pip_requirements"],
       "matchFileNames": ["requirements.txt"],
+      "matchPackageNames": ["!pyotp"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "python-runtime-minor-patch"
     },
