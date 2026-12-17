@@ -86,6 +86,8 @@ def select_account_activities(config: Any, snapshot: Any, target_account: Any, e
     exclusions = Counter({"already_imported": 0, "manual_match": 0, "duplicate_candidate": 0})
     pending = ghostfolio_module.pending_activities(activities, existing, target_account, source, manual_matching=rolling,
                                  exclusions=exclusions)
+    if any(identity_module.canonical_comment(row["comment"], row["type"]) in profiles for row in pending):
+        raise RuntimeError("Recorded MANUAL activity would be imported again")
     trades = [activity for activity in pending if activity["type"] in ("BUY", "SELL")]
     accounting_module.reconcile_trade_holdings(trades, [row for row in existing if str(row.get("comment") or "").startswith("DEGIRO#")]
                              if rolling else existing, quantities)
