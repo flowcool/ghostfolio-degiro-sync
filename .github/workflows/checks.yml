@@ -14,6 +14,10 @@ concurrency:
   group: checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Runs without the repository secrets keep anonymous pulls.
+env:
+  DOCKERHUB_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+
 jobs:
   # Documentation-only PRs (docs/, openspec/, *.md) skip the work below; tests
   # still run. Required checks still report (skipped = success). Fails open:
@@ -92,8 +96,14 @@ jobs:
         if: env.RUN_WORK == 'true'
         with:
           python-version: "3.14"
+      - name: Log in to Docker Hub for authenticated pulls
+        if: env.RUN_WORK == 'true' && env.DOCKERHUB_LOGIN == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Use public Docker Hub cache on this disposable runner
-        if: env.RUN_WORK == 'true'
+        if: env.RUN_WORK == 'true' && env.DOCKERHUB_LOGIN != 'true'
         run: |
           sudo python3 - <<'PY'
           import json
@@ -112,6 +122,16 @@ jobs:
       - name: Build runtime on native architecture without publication
         if: env.RUN_WORK == 'true'
         run: docker build --build-arg TARGETARCH=${{ matrix.arch }} --build-arg APP_VERSION=0.0.0 --build-arg APP_REVISION="${GITHUB_SHA}" -t degiro-smoke:ci .
+      - name: Verify fixed Debian shadow packages in the runtime image
+        if: env.RUN_WORK == 'true'
+        run: |
+          docker run --rm --network none --entrypoint sh degiro-smoke:ci -ec '
+            for package in passwd login.defs; do
+              version=$(dpkg-query -W -f="\${Version}" "$package")
+              printf "%s %s\n" "$package" "$version"
+              dpkg --compare-versions "$version" ge 1:4.17.5-0+deb13u1
+            done
+          '
       # Blocking gate: fixable HIGH/CRITICAL in packages we can act on (base image
       # OS packages, plus our Python layer). The supercronic binary is excluded
       # here because its Go-stdlib CVEs are not fixable by us until upstream ships
