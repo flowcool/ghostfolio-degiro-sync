@@ -1,0 +1,30 @@
+name: Release tier label
+
+# Each PR carries exactly one release-tier:n0|n1|n2 label (AGENTS.md, "Release tier").
+# Reads the label list from the event payload; no checkout, no token use.
+on:
+  pull_request:
+    types: [opened, synchronize, labeled, unlabeled, reopened]
+
+permissions: {}
+
+concurrency:
+  group: release-tier-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require exactly one release-tier label
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          tiers=$(jq -r '.[] | select(startswith("release-tier:"))' <<<"$LABELS")
+          count=$(grep -c . <<<"$tiers" || true)
+          if [ "$count" -ne 1 ] || ! grep -qxE 'release-tier:n[012]' <<<"$tiers"; then
+            echo "::error::Need exactly one label of release-tier:n0, release-tier:n1 or release-tier:n2 (found ${count}). Doubt means n2. See AGENTS.md, Release tier."
+            exit 1
+          fi
+          echo "Release tier: ${tiers}"
