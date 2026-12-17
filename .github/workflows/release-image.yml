@@ -27,6 +27,7 @@ jobs:
       prerelease: ${{ steps.release.outputs.prerelease }}
       app_version: ${{ steps.release.outputs.app_version }}
       revision: ${{ steps.release.outputs.revision }}
+      candidate: ${{ steps.plan.outputs.candidate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,6 +52,7 @@ jobs:
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         if: steps.release.outputs.prerelease == 'false'
       - name: Verify qualified candidate before stable publication
+        id: plan
         if: steps.release.outputs.prerelease == 'false'
         run: python scripts/promote_release_image.py --plan
         env:
@@ -62,7 +64,7 @@ jobs:
 
   native-image:
     needs: preflight
-    if: needs.preflight.outputs.prerelease == 'true'
+    if: needs.preflight.outputs.prerelease == 'true' || needs.preflight.outputs.candidate == ''
     strategy:
       fail-fast: false
       matrix:
@@ -169,7 +171,7 @@ jobs:
 
   manifest:
     needs: [preflight, native-image]
-    if: needs.preflight.outputs.prerelease == 'true'
+    if: needs.preflight.outputs.prerelease == 'true' || needs.preflight.outputs.candidate == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -240,6 +242,18 @@ jobs:
             --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "$IMAGE@$digest" > /dev/null
+      - name: Point latest at an n0 stable release (RC-less) and read back
+        if: needs.preflight.outputs.prerelease == 'false'
+        run: |
+          digest=$(cat release-manifest-digest.txt)
+          current=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [ "$current" = "$RELEASE_TAG" ]; then
+            docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE@$digest"
+            raw=$(docker buildx imagetools inspect --raw "$IMAGE:latest" | sha256sum | cut -d' ' -f1)
+            test "sha256:$raw" = "$digest"
+          else
+            echo "Skip latest: publication is not the current stable release"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -249,7 +263,7 @@ jobs:
 
   promote-qualified-rc:
     needs: preflight
-    if: needs.preflight.outputs.prerelease == 'false'
+    if: needs.preflight.outputs.prerelease == 'false' && needs.preflight.outputs.candidate != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
