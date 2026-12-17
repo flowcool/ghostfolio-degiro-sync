@@ -12,6 +12,14 @@ Describe the problem and resulting behavior. Keep this PR focused on one change.
 migration steps, rollback. Write "None" if there is no impact. Required, in
 plain words, when the PR is labeled breaking-change or compat. -->
 
+## Release tier
+
+<!-- n0, n1 or n2, with a one-line reason. Doubt means n2. Set the matching
+`release-tier:*` label; a CI check requires exactly one. -->
+
+Tier: 
+Reason: 
+
 ## Evidence
 
 - Before:

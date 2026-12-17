@@ -330,10 +330,28 @@ not change `latest` or existing stable/minor aliases. Existing aliases stay
 frozen; this cutover does not delete them. Record the installed image digest and
 configuration before an upgrade.
 
-Before stable promotion, qualify the exact candidate digest in both the empty
+#### Release tier
+
+Each PR carries exactly one label `release-tier:n0|n1|n2`; the
+`Release tier label` check fails a PR with none or several. Renovate and
+Dependabot set it from configuration: `n1` for patch and minor updates, `n2` for
+major updates, `n0` for own-image pin bumps. Doubt means n2. The release tier is
+the highest tier merged since the last full lab proof (see AGENTS.md, "Release
+tier" and "Lab gate at release").
+
+| Tier | Content | Stable release gate |
+|---|---|---|
+| `n0` | Docs, CI, tests, release tooling | No RC, no lab |
+| `n1` | Security or base-image patch, reads, timeouts, read retries, logging | RC, then short regression in both labs on the exact RC digest |
+| `n2` | Financial rules, identity or deduplication, writes, state or journal format, authentication, major runtime or Ghostfolio version | RC, then full scenarios in both labs |
+
+The shared release runner in Infra executes this gate. Reuse proof for an
+identical digest. Promote the qualified digest without a rebuild.
+
+For an `n1` or `n2` release, qualify the exact candidate digest in both the empty
 and golden-copy labs. Keep the fixed source inputs, clock, mapping, migration
 and readback evidence. Incomplete or failed proof blocks promotion. Replace a
-failed digest with an unused candidate version and replay both scenarios.
+failed digest with an unused candidate version and replay the tier's scenarios.
 Lab writes, candidate publication and stable promotion each need their own GO.
 
 After both labs pass and stop, attach one `lab-qualification.json` asset to the

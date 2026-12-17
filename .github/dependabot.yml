@@ -7,15 +7,21 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 0
+    labels:
+      - "release-tier:n1"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 0
+    labels:
+      - "release-tier:n1"
 
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 0
+    labels:
+      - "release-tier:n1"
