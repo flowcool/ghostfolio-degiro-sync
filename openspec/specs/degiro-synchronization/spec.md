@@ -26,7 +26,7 @@ The notification worker SHALL use isolated module execution, bounded lifetime, r
 #### Scenario: Authentication and timezone guards
 
 - **WHEN** `.venv/bin/python -m pytest -q tests/test_ghostfolio_auth.py tests/test_foundation_runtime.py` runs with synthetic ENV and HTTP
-- **THEN** one credential is mandatory, Security Token exchange occurs once, failed authentication stops reads, origins and redirects stay bounded, and invalid TZ permits no financial write.
+- **THEN** one credential is mandatory, one Security Token exchange can succeed per execution, failed authentication stops reads, origins and redirects stay bounded, and invalid TZ permits no financial write.
 
 Baseline: README, `entrypoint.sh`, `tests/test_notify.py` and `tests/test_ghostfolio_auth.py` at `7751e02f90c73b0e44e67f052c715226af436aa8`. Installed-module execution, Python 3.14 and forced timezone simulation are changes to that baseline.
 
@@ -316,3 +316,17 @@ Baseline changed: `README.md` limits quotes to EUR/USD/JPY. `tests/test_foundati
 
 - **WHEN** `.venv/bin/python -m pytest -q tests/test_degiro_trades.py tests/test_degiro_dividends.py` runs verified currency and quote-unit pairs, repeated conversion, wrong factors and unsupported pairs
 - **THEN** prices, fees and dividend amounts preserve their value, quantity does not change, and ambiguous units block before writes.
+
+### Requirement: Ghostfolio transport recovery
+
+For each Ghostfolio read or anonymous token exchange, the connector SHALL retry connection errors and timeouts up to three times. Wait 1, 2 and 4 seconds before the retries. Process each HTTP response under the existing rules. Each financial write SHALL have one transport attempt.
+
+#### Scenario: Transient transport failure
+
+- **WHEN** a Ghostfolio read or token exchange fails once or twice with a connection error or timeout and a later attempt succeeds
+- **THEN** the connector uses the successful response and continues.
+
+#### Scenario: Retry limit and financial writes
+
+- **WHEN** a read or token exchange fails on all four attempts
+- **THEN** the connector reports the existing sanitized failure. When a financial write fails, the connector applies the existing uncertain-result rules without resending the write.
