@@ -10,6 +10,7 @@ from pathlib import Path
 
 from release_image import (highest_candidate_source, release_identity,
                            release_metadata, verify_image_identity)
+from release_identity import STABLE_TAG
 from verify_release_image import native_manifest_digest
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -76,8 +77,38 @@ def plan():
             or not authority.get("published_at")):
         raise RuntimeError("Stable release authority changed")
     tags = output("git", "tag", "--list", tag + "-rc.*").decode().splitlines()
+    if not tags:
+        # n0 release: no RC, no lab. Allowed only when every change since the previous stable is n0.
+        require_n0_only(repository, tag)
+        return tag, version, None, None
     candidate = highest_candidate_source(tag, tags, resolve)
     return tag, version, candidate, candidate_qualification(repository, candidate, commit)
+
+
+def require_n0_only(repository, tag):
+    """Fail closed unless every commit since the previous stable belongs to merged PRs labelled only release-tier:n0."""
+    def key(name):
+        return tuple(int(part) for part in name[1:].split("."))
+    stables = [name for name in output("git", "tag", "--list", "v*").decode().splitlines()
+               if STABLE_TAG.fullmatch(name) and key(name) < key(tag)]
+    if not stables:
+        raise RuntimeError("An n0 release needs a previous stable release")
+    commits = output("git", "rev-list", max(stables, key=key) + ".." + tag).decode().split()
+    if not commits:
+        raise RuntimeError("An n0 release needs changes since the previous stable release")
+    seen = {}
+    for commit in commits:
+        pulls = json.loads(output("gh", "api", f"repos/{repository}/commits/{commit}/pulls"))
+        if not isinstance(pulls, list) or not pulls:
+            raise RuntimeError("An n0 release requires every commit to belong to a pull request")
+        for pull in pulls:
+            if pull["number"] in seen:
+                continue
+            tiers = [label["name"] for label in pull.get("labels", [])
+                     if label.get("name", "").startswith("release-tier:")]
+            if not pull.get("merged_at") or tiers != ["release-tier:n0"]:
+                raise RuntimeError(f"PR #{pull['number']} is not a merged release-tier:n0 PR; use an RC")
+            seen[pull["number"]] = tiers
 
 
 def candidate_qualification(repository, candidate, commit):
@@ -173,15 +204,16 @@ def main():
     try:
         selected = plan()
         if args.publish:
-            if selected is None:
+            if selected is None or selected[2] is None:
                 raise RuntimeError("Qualified RC required")
             promote(selected, progress)
         else:
-            if selected is not None:
+            if selected is not None and selected[2] is not None:
                 promote(selected, progress, verify_only=True)
             with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
-                stream.write("candidate=" + (selected[2] if selected else "") + "\n")
-            print("Qualified RC promotion selected" if selected else "Native candidate build selected")
+                stream.write("candidate=" + (selected[2] if selected and selected[2] else "") + "\n")
+            print("Qualified RC promotion selected" if selected and selected[2]
+                  else "Native stable (n0) build selected" if selected else "Native candidate build selected")
     except Exception:
         if progress["publication_attempted"]:
             outcome = "Publication may be partial; stop, inspect registry evidence and never overwrite the version"

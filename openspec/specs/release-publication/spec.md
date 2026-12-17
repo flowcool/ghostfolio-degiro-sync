@@ -82,3 +82,12 @@ Baseline: the dedicated DEGIRO lab requirement already owns both-lab proof; the 
 
 - **WHEN** `gh run view "$RELEASE_RUN" --log` inspects an operator-authorized stable promotion
 - **THEN** it shows signature and qualification verification, no stable image build, exact RC/stable digest equality, correct latest selection, and refusal or an explicit partial-state stop after any uncertain write.
+
+### Requirement: RC-less n0 stable release
+
+A stable release with no RC for its version SHALL be accepted only when every commit since the previous stable tag belongs to a merged pull request carrying exactly one tier label, `release-tier:n0` (Florent 2026-12-17). Any other state (missing previous stable, no commits, commit without PR, unmerged PR, other or duplicate tier label) SHALL refuse before a registry write. The stable workflow SHALL then build and check both native images, sign the index, publish `vX.Y.Z` after the version-absence check, and set `latest` only for the current stable release, reading back each digest. A version with an RC keeps the qualified-candidate promotion above.
+
+#### Scenario: n0 stable guard
+
+- **WHEN** `tests/test_release_image.py::test_stable_without_rc_is_allowed_only_for_n0_prs` runs with stubbed git and GitHub responses
+- **THEN** only all-n0 merged PRs pass; unmerged, unlabelled, other-tier or duplicate-label PRs refuse.

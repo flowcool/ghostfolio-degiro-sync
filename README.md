@@ -348,6 +348,38 @@ tier" and "Lab gate at release").
 The shared release runner in Infra executes this gate. Reuse proof for an
 identical digest. Promote the qualified digest without a rebuild.
 
+#### Release procedure (shared runner)
+
+The runner (`scripts/ghostfolio/release_run.py` in the Infra repository,
+profile `degiro`; runbook `docs/runbooks/ghostfolio-release.md` there) replaces
+the manual per-repository sequence: publish the RC by hand, run the labs by hand,
+upload `lab-qualification.json` by hand, publish the stable release by hand. Do
+not repeat that sequence by hand. This repository keeps only the workflow-side
+guards (`scripts/release_image.py`, `scripts/promote_release_image.py`,
+`scripts/verify_release_image.py`), which the runner relies on.
+
+1. `plan`: `python3 scripts/ghostfolio/release_run.py plan degiro --tier auto
+   --infra-commit <sha> --version vX.Y.Z --commit <reviewed sha> > plan.json`.
+   Read-only. `--tier auto` takes the highest `release-tier:` label among the PRs
+   merged since the last stable release. Force `--tier n0|n1|n2` only to raise it.
+   Doubt means n2.
+2. `start`: with the plan hash, the operation reference and the operator GO. The
+   runner creates the RC, waits for this repository's `Publish release image`
+   workflow, runs both labs, uploads `lab-qualification.json`, then creates the
+   stable release. The same workflow copies the qualified RC index to `vX.Y.Z` and
+   `latest`. It does not rebuild.
+3. `status` shows the phase. `resume` observes first and never resends a write.
+4. `--reuse <json>` carries lab proof for the identical candidate digest. It is
+   valid only if its mode is at least as strong as the tier. A new digest needs
+   new proof.
+
+Tier choice: `n0` has no RC and no lab. The stable release builds both native
+images itself, signs the index and sets `latest`. The workflow allows this only
+when every commit since the previous stable release belongs to a merged PR with
+the single label `release-tier:n0`. Otherwise it refuses; cut an RC. `n1` and
+`n2` use an RC and the labs; the DEGIRO lab harness has no short mode, so `n1`
+runs the full harness.
+
 For an `n1` or `n2` release, qualify the exact candidate digest in both the empty
 and golden-copy labs. Keep the fixed source inputs, clock, mapping, migration
 and readback evidence. Incomplete or failed proof blocks promotion. Replace a
@@ -387,7 +419,8 @@ path. Publish a new qualifying RC; preserve old images and evidence.
 
 Stable `vX.Y.Z` must use the same source commit as the highest numbered candidate
 for that version. It copies that qualified index without rebuilding; stable
-and RC digests must be identical. A missing candidate blocks stable publication.
+and RC digests must be identical. A missing candidate blocks stable publication,
+except for an n0 release (see Release procedure).
 The preflight names both tags if their commits differ. Only a
 published non-draft stable release on main can publish its stable version tag;
 only the current stable release can update `latest`. Every version is immutable.
