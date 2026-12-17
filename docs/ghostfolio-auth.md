@@ -4,7 +4,7 @@ Configure the final Ghostfolio origin and exactly one credential in the local ig
 
 | Variable | Meaning | Runtime behavior |
 | --- | --- | --- |
-| `GHOST_ACCESS_TOKEN` | Durable Ghostfolio Security Token | Exchange once per synchronization or authenticated recovery execution |
+| `GHOST_ACCESS_TOKEN` | Durable Ghostfolio Security Token | Obtain one bearer per synchronization or authenticated recovery execution |
 | `GHOST_TOKEN` | Legacy session bearer | Use unchanged; it expires and is not renewed |
 
 Use the Security Token for unattended operation. Empty values count as absent; both nonempty credentials or neither block execution before network access. Recreate the container after changing its environment.
@@ -13,7 +13,7 @@ Use the Security Token for unattended operation. Empty values count as absent; b
 
 GHOST_HOST must be a complete origin without a trailing slash, path, userinfo, query or fragment. Valid HTTPS hostnames are configurable. Plain HTTP is limited to private/loopback IP addresses and single-label container hostnames. Link-local, unspecified and multicast addresses are refused. Transport pins each request to the exact configured origin and approved API paths; redirects are refused.
 
-After local configuration and applicable journal checks, the adapter posts the Security Token to `/api/v1/auth/anonymous`. It accepts a nonempty printable ASCII `authToken` without spaces. It never logs either token, authentication responses or raw network exceptions. HTTP-library logging is muted during authentication and restored afterward. Ambient proxies, netrc and environment TLS overrides are disabled; TLS verification stays enabled. Connect/read timeouts are 10/30 seconds, without retries.
+After local configuration and applicable journal checks, the adapter posts the Security Token to `/api/v1/auth/anonymous`. It accepts a nonempty printable ASCII `authToken` without spaces. It never logs either token, authentication responses or raw network exceptions. HTTP-library logging is muted during authentication and restored afterward. Ambient proxies, netrc and environment TLS overrides are disabled; TLS verification stays enabled. Each attempt uses a 10-second connect timeout and a 30-second read timeout.
 
 Failed authentication stops before broker and financial reads/writes. No token refresh occurs during financial work or after uncertain results. DRY_RUN allows this authentication POST and continues to block imports, cash updates and deletions.
 
@@ -33,6 +33,10 @@ Positive recovery is financial GET-only and preserves its separate local-confirm
 
 The sync transport uses a 10-second connect timeout. Account reads use a
 120-second read timeout. Cash updates use 30 seconds. Activity reads and imports
-use 60 seconds. These limits also apply during exact recovery readback. The
-private adapter still rejects redirects and restores the generated core transport
-and logger after each binding.
+use 60 seconds. These limits also apply during exact recovery readback.
+
+For reads and the token exchange, the adapter retries connection errors and
+timeouts after 1, 2 and 4 seconds. It handles each HTTP response under the
+normal response rules and refuses redirects. Each financial write gets one
+attempt. The adapter restores the generated core transport and logger after
+each binding.

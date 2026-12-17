@@ -97,7 +97,33 @@ def test_http_failure_no_retry_or_response_disclosure(monkeypatch, caplog, statu
     assert ACCESS not in str(error.value) + caplog.text and BEARER not in str(error.value) + caplog.text
 
 
-@pytest.mark.parametrize('error', [requests.Timeout, requests.ConnectionError, requests.exceptions.SSLError])
+@pytest.mark.parametrize('failures', [1, 2, 4])
+def test_ghostfolio_read_recovers_with_bounded_delays(monkeypatch, failures):
+    calls = []
+    delays = []
+
+    def send(session, request, **options):
+        calls.append((request.method, request.path_url, options['timeout']))
+        if len(calls) <= failures:
+            error = requests.Timeout if len(calls) % 2 else requests.ConnectionError
+            raise error(BEARER)
+        return response({'activities': [], 'count': 0})
+
+    monkeypatch.setattr(requests.Session, 'send', send)
+    monkeypatch.setattr('time.sleep', delays.append)
+    with ghostfolio_module.ghost_transport(
+            {'ghost_host': HOST, 'ghost_token': BEARER}, TARGET) as session:
+        if failures == 4:
+            with pytest.raises(requests.RequestException, match='bounded transport failed') as error:
+                session.get(HOST + '/api/v1/activities')
+            assert BEARER not in str(error.value)
+        else:
+            assert session.get(HOST + '/api/v1/activities').json() == {'activities': [], 'count': 0}
+    assert calls == [('GET', '/api/v1/activities', (10, 60))] * min(failures + 1, 4)
+    assert delays == [1, 2, 4][:failures]
+
+
+@pytest.mark.parametrize('error', [requests.exceptions.InvalidURL, requests.exceptions.ChunkedEncodingError])
 def test_network_failure_is_private_and_not_retried(monkeypatch, caplog, error):
     calls = []
     def send(*args, **kwargs):
@@ -108,6 +134,48 @@ def test_network_failure_is_private_and_not_retried(monkeypatch, caplog, error):
         ghostfolio_module.ghost_exchange_access_token(HOST, ACCESS)
     rendered = ''.join(traceback.format_exception(caught.type, caught.value, caught.tb)) + caplog.text
     assert ACCESS not in rendered and BEARER not in rendered and calls == [True]
+
+
+@pytest.mark.parametrize('failures', [2, 4])
+def test_token_exchange_recovers_with_bounded_delays(monkeypatch, caplog, failures):
+    calls = []
+    delays = []
+
+    def send(session, request, **options):
+        calls.append((request.method, request.path_url, options['timeout']))
+        if len(calls) <= failures:
+            raise requests.Timeout(ACCESS)
+        return response({'authToken': BEARER}, 201)
+
+    monkeypatch.setattr(requests.Session, 'send', send)
+    monkeypatch.setattr('time.sleep', delays.append)
+    if failures == 4:
+        with pytest.raises(RuntimeError, match='network error') as error:
+            ghostfolio_module.ghost_exchange_access_token(HOST, ACCESS)
+        assert ACCESS not in str(error.value)
+    else:
+        assert ghostfolio_module.ghost_exchange_access_token(HOST, ACCESS) == BEARER
+    assert calls == [('POST', '/api/v1/auth/anonymous', (10, 30))] * min(failures + 1, 4)
+    assert delays == [1, 2, 4][:failures]
+    assert ACCESS not in caplog.text and BEARER not in caplog.text
+
+
+@pytest.mark.parametrize('method,path', [('POST', '/api/v1/import'), ('PUT', '/api/v1/account/target-a')])
+def test_financial_write_does_not_retry_transport_failure(monkeypatch, method, path):
+    calls = []
+
+    def send(session, request, **options):
+        calls.append((request.method, request.path_url))
+        raise requests.Timeout(BEARER)
+
+    monkeypatch.setattr(requests.Session, 'send', send)
+    monkeypatch.setattr('time.sleep', lambda _: pytest.fail('A financial write must not retry'))
+    with ghostfolio_module.ghost_transport(
+            {'ghost_host': HOST, 'ghost_token': BEARER, 'dry_run': False}, TARGET) as session:
+        with pytest.raises(requests.RequestException, match='bounded transport failed') as error:
+            session.request(method, HOST + path, json={})
+    assert calls == [(method, path)]
+    assert BEARER not in str(error.value)
 
 
 @pytest.mark.parametrize('body', [None, [], {'private': ACCESS}, {'authToken': None},
@@ -132,6 +200,7 @@ def test_invalid_json_is_private(monkeypatch):
 @pytest.mark.parametrize('failure', [False, True])
 def test_http_debug_logs_muted_and_restored(monkeypatch, caplog, failure):
     names = ('requests', 'urllib3', 'urllib3.connectionpool')
+    monkeypatch.setattr('time.sleep', lambda _: None)
     caplog.set_level(logging.DEBUG)
     before = {name: (logging.getLogger(name).level, logging.getLogger(name).disabled,
         logging.getLogger(name).propagate) for name in names}
