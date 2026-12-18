@@ -28,8 +28,10 @@
       "minimumReleaseAge": "14 days"
     },
     {
+      "description": "Review PyOTP separately because new releases can reject existing DEGIRO TOTP seeds.",
       "matchManagers": ["pip_requirements"],
       "matchFileNames": ["requirements.txt"],
+      "matchPackageNames": ["!pyotp"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "python-runtime-minor-patch"
     },
@@ -71,6 +73,22 @@
       "matchManagers": ["github-actions"],
       "matchPackageNames": ["python"],
       "allowedVersions": ">=3.14 <3.15"
+    },
+    {
+      "description": "CI and development dependency updates do not change the runtime.",
+      "matchManagers": ["github-actions"],
+      "labels": ["release-tier:n0"]
+    },
+    {
+      "matchManagers": ["pip_requirements"],
+      "matchFileNames": ["requirements-dev.txt"],
+      "labels": ["release-tier:n0"]
+    },
+    {
+      "description": "PyOTP changes affect broker authentication and need separate review.",
+      "matchManagers": ["pip_requirements"],
+      "matchPackageNames": ["pyotp"],
+      "labels": ["release-tier:n2"]
     },
     {
       "description": "Major upgrades require approval before creating a branch or PR.",
