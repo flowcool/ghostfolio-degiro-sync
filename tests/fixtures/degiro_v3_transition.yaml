@@ -4,7 +4,7 @@ provenance:
   converter_path: src/converters/degiroConverterV3.ts
   converter_sha256: b08a48527cc02e4009dc0cbb2d33763e63f3106d438c85c0db6a29b6e69d8f8d
   package_lock_sha256: 075190c2ab9bb3b3b6205871778f9b1afa48371255d14c9b798a39c9a3ecf7ce
-  runtime_image: node:22-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392
+  runtime_image: node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
   timezone: Europe/Zurich
   security_fixture:
     isin: US0378331005
