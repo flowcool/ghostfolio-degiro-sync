@@ -1,30 +1,43 @@
 name: Release tier label
 
-# Each PR carries exactly one release-tier:n0|n1|n2 label (AGENTS.md, "Release tier").
-# Reads the label list from the event payload; no checkout, no token use.
+# Required check: a PR carries exactly one release-tier:n0|n1|n2 label.
+# Rule: AGENTS.md "Release tier". Doubt means n2.
 on:
   pull_request:
-    types: [opened, synchronize, labeled, unlabeled, reopened]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: release-tier-label-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Require exactly one release-tier label
         env:
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
-          tiers=$(jq -r '.[] | select(startswith("release-tier:"))' <<<"$LABELS")
-          count=$(grep -c . <<<"$tiers" || true)
-          if [ "$count" -ne 1 ] || ! grep -qxE 'release-tier:n[012]' <<<"$tiers"; then
-            echo "::error::Need exactly one label of release-tier:n0, release-tier:n1 or release-tier:n2 (found ${count}). Doubt means n2. See AGENTS.md, Release tier."
+          set -euo pipefail
+          # Read live labels: an older run must not judge a stale label set.
+          labels="$(gh api "repos/${REPO}/issues/${PR}/labels" --paginate --jq '.[].name')"
+          tiers="$(printf '%s\n' "$labels" | grep -E '^release-tier:' || true)"
+          count=0
+          if [ -n "$tiers" ]; then count="$(printf '%s\n' "$tiers" | wc -l)"; fi
+          if [ "$count" -ne 1 ]; then
+            echo "::error::PR needs exactly one release-tier label (n0, n1 or n2); found ${count}. Doubt means n2."
             exit 1
           fi
-          echo "Release tier: ${tiers}"
+          case "$tiers" in
+            release-tier:n0|release-tier:n1|release-tier:n2) echo "OK: $tiers" ;;
+            *) echo "::error::Unknown label '$tiers'. Use release-tier:n0, n1 or n2."; exit 1 ;;
+          esac
