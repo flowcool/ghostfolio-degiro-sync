@@ -11,6 +11,8 @@ reviews:
     - "renovate.json"
   auto_review:
     enabled: false
+    ignore_usernames:
+      - "renovate[bot]"
   # Functional, docstring-free convention; the warning is noise on every PR.
   pre_merge_checks:
     docstrings:

@@ -42,15 +42,30 @@ your own project. This project: `ghostfolio-degiro-sync`.
   production, a login to a real broker or portal (Florent GO per provider),
   production secrets in a lab, and removal of proof. Reserve a shared lab and
   stop it after use (Infra runbook `docs/runbooks/ghostfolio-lab.md`).
-- **Lab gate before merge.** Test the PR image in the lab before merge when the
-  PR changes financial logic, deduplication or activity identity, Ghostfolio
-  authentication, transport or writes, the state or journal format, a recipe,
-  or a major dependency or base image. Connectors run the empty and golden
-  Ghostfolio labs. Recipes and the engine run an isolated collector lab with
-  synthetic fixtures. Other PRs need CI only.
-- **Lab gate at release.** Every release passes the same lab scenarios on its
-  exact digest. Promote that digest without a rebuild. Reuse the pre-merge proof
-  when the digest is identical.
+- **Lab gate before merge.** No lab run blocks a merge (Florent 2026-12-17). A PR
+  needs CI, the offline suite and Pullfrog. When it changes financial logic,
+  deduplication or activity identity, Ghostfolio authentication, transport or
+  writes, or the state or journal format, also replay the latest retained
+  production report offline with the PR code (private copy, off git) and compare
+  the decisions with the expected result. A pre-merge lab run is optional feedback.
+- **Release tier (same rule in the three Ghostfolio connectors, Florent
+  2026-12-17).** Each PR carries exactly one label. `release-tier:n0`: docs, CI,
+  tests or release tooling. `release-tier:n1`: security or base-image patch,
+  reads, timeouts, read retries, logging. `release-tier:n2`: financial rules,
+  identity or deduplication, writes, state or journal format, authentication,
+  major runtime or Ghostfolio version. Doubt means n2. Pullfrog checks the label.
+- **Lab gate at release.** The release tier is the highest tier merged since the
+  last stable release. n0: stable release without RC or lab. n1: RC, then the
+  common smoke on the empty lab only, on the exact RC digest: the candidate
+  against Ghostfolio `latest`, a self-seeded synthetic fixture with one row per
+  activity type, exact readback, second pass with zero writes. n2: RC, the smoke,
+  plus only the scenarios of the changed area, named in the PR (Florent
+  2026-12-17). The Golden lab runs only for a major Ghostfolio upgrade, a data
+  migration or a state or journal format change. Reuse proof for an identical
+  digest. Promote the qualified digest without a rebuild. A new Ghostfolio
+  release triggers an n1 compatibility smoke, independent of connector releases;
+  labs follow Ghostfolio `latest`. The shared release runner in Infra executes
+  this gate.
 
 ## Working mode: fast-track
 
@@ -96,7 +111,10 @@ This mode replaces the global per-step ceremony. The invariants above still appl
   `~/.agents/bin/pr-ship <n> --repo flowcool/ghostfolio-degiro-sync` (one call,
   never a `sleep` loop) and answers each comment.
   `pr-ship` applies the docs-only rule: a PR changing only `openspec/`, `docs/`
-  or `*.md` files needs no reviewer evidence; every other PR requires a completed Pullfrog review of the exact final head. CodeRabbit is not used.
+  or `*.md` files needs no reviewer evidence. A PR opened by Renovate also
+  qualifies when GitHub confirms that Renovate authored every commit. Require
+  Pullfrog review of the exact final head for every other PR. Keep the lab gate
+  for major dependency or base-image changes. CodeRabbit is not used.
 - **Ask the operator only for:** a DEGIRO fact missing from the spec, a real broker
   login, a Ghostfolio write, a scope change. One question at a time, in plain
   French, with your recommended answer.
@@ -116,7 +134,7 @@ See CONTRIBUTING.md for developer commands. Before committing code, run the full
 
 Public bug reports and compatibility notices use GitHub Issues. Existing local work-tracker policy is supplied by the execution environment; do not publish private tracker IDs or paths.
 
-For PR descriptions and merge execution, read `.github/pull_request_template.md`; merge with the shared `pr-ship` gate. Required CI and a completed Pullfrog review must cover the exact final head (docs-only PRs need CI only). Review triggering is managed externally by maintainers; pending, skipped or rate-limited review is not evidence. Ignore CodeRabbit and the known sticky `pullfrog-approval` status; every other CI check must pass. Record the completed review URL and SHA before guarded merge. Source approval never authorizes production deployment or financial mutations.
+For PR descriptions and merge execution, read `.github/pull_request_template.md`; merge with the shared `pr-ship` gate. Required CI and a completed Pullfrog review must cover the exact final head (see the review exemptions above). Review triggering is managed externally by maintainers; pending, skipped or rate-limited review is not evidence. Ignore CodeRabbit and the known sticky `pullfrog-approval` status; every other CI check must pass. Record the completed review URL and SHA before guarded merge. Source approval never authorizes production deployment or financial mutations.
 
 Rollback source changes with an atomic Git revert. Preserve local journals and private captures. Runtime deployment, financial writes, cleanup and destructive recovery require the operator's explicit authorization.
 

@@ -8,6 +8,7 @@
   "schedule": ["* 0-8 * * 1"],
   "prConcurrentLimit": 3,
   "prHourlyLimit": 2,
+  "labels": ["release-tier:n1"],
   "automerge": false,
   "platformAutomerge": false,
   "dependencyDashboard": true,
@@ -76,7 +77,8 @@
     {
       "description": "Major upgrades require approval before creating a branch or PR.",
       "matchUpdateTypes": ["major"],
-      "dependencyDashboardApproval": true
+      "dependencyDashboardApproval": true,
+      "labels": ["release-tier:n2"]
     },
     {
       "description": "Connector provenance needs explicit compatibility review.",
@@ -90,7 +92,8 @@
       "groupName": "own image",
       "schedule": ["at any time"],
       "automerge": true,
-      "automergeType": "pr"
+      "automergeType": "pr",
+      "labels": ["release-tier:n0"]
     },
     {
       "description": "The regex manager owns the own-image pins; no second update path.",

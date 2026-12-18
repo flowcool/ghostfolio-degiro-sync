@@ -75,6 +75,28 @@ def test_partial_acceptance_retains_exact_subset_and_pending_fence(snapshot, tmp
         assert not state['document']['resolved']
 
 
+def test_missing_recorded_manual_activity_blocks_before_dispatch(snapshot, tmp_path):
+    tmp_path.chmod(0o700)
+    config = {'source_account': '123', 'target_account': 'target-a', 'dry_run': False,
+        'ghost_host': 'http://localhost:3333', 'state_dir': str(tmp_path)}
+    proposal = accounting.normalize_fees(snapshot, TARGET['id'])[0]
+    accepted, profiles = ghostfolio.prove_accepted_subset([proposal], [{**proposal, 'symbol': UUID}])
+    with journal.account_journal(config) as state:
+        intent = journal.begin_intent(state, 'import', {proposal['comment']: proposal})
+        journal.record_confirmed_import(state, intent, accepted, profiles)
+        journal.confirm_intent(state, intent)
+        path = state['path']
+        before = path.read_bytes()
+
+    with pytest.raises(RuntimeError, match='Recorded MANUAL activity would be imported again'):
+        sync.synchronize_account(config, snapshot, TARGET,
+            {'activities': [opening_holding()], 'count': 1}, MAPPING, QUOTES,
+            lambda *args: pytest.fail('unexpected import POST'),
+            lambda *args: pytest.fail('unexpected cash PUT'), now=NOW)
+
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize('kind,price', [('FEE', 0), ('INTEREST', 0)])
 def test_real_core_accepts_zero_manual_uuid_with_exact_association(monkeypatch, kind, price):
     import ghostfolio_core as core

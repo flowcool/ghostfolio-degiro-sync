@@ -4,7 +4,8 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -23,6 +24,16 @@ from ghostfolio_degiro_sync import identity as identity_module
 log=logging.getLogger(__name__)
 
 
+def _send_with_backoff(send: Callable[[], requests.Response]) -> requests.Response:
+    for delay in (1, 2, 4):
+        try:
+            return send()
+        except (requests.ConnectionError, requests.Timeout):
+            log.warning("Ghostfolio connection or timeout error; retry in %d s", delay)
+            time.sleep(delay)
+    return send()
+
+
 def ghost_exchange_access_token(host: Any, access_token: Any) -> Any:
     """IBKR exchange contract with DEGIRO exact origin and private transport."""
     config_module.validate_ghost_host(host)
@@ -32,9 +43,9 @@ def ghost_exchange_access_token(host: Any, access_token: Any) -> Any:
     with diagnostics_module.private_broker_logs(), requests.Session() as session:
         session.trust_env = False
         try:
-            response = session.post(f"{host}/api/v1/auth/anonymous",
+            response = _send_with_backoff(lambda: session.post(f"{host}/api/v1/auth/anonymous",
                 json={"accessToken": access_token}, timeout=GHOST_AUTH_TIMEOUT,
-                allow_redirects=False)
+                allow_redirects=False))
         except requests.RequestException:
             raise RuntimeError("Ghostfolio login failed: network error") from None
         if not 200 <= response.status_code < 300:
@@ -50,7 +61,7 @@ def ghost_exchange_access_token(host: Any, access_token: Any) -> Any:
 
 
 def authenticate_ghostfolio(config: Any) -> Any:
-    """Resolve the security token once, discarding it from runtime config."""
+    """Resolve one bearer, discarding the security token from runtime config."""
     if "ghost_access_token" in config:
         with diagnostics_module.diagnostic_boundary("ghostfolio", "authentication"):
             config["ghost_token"] = ghost_exchange_access_token(
@@ -96,8 +107,12 @@ def ghost_transport(config: Any, target_account: Any) -> Iterator[Any]:
         read_timeout = (120 if request.method == "GET" and parts.path in ("/api/v1/account", account_path)
                         else 30 if request.method == "PUT" else 60)
         kwargs.update(timeout=(10, read_timeout), allow_redirects=False, verify=True, stream=False)
+        response: Any
         try:
-            response = original_send(request, **kwargs)
+            if request.method == "GET":
+                response = _send_with_backoff(lambda: original_send(request, **kwargs))
+            else:
+                response = original_send(request, **kwargs)
         except requests.RequestException:
             raise requests.RequestException("Ghostfolio bounded transport failed") from None
         if 300 <= response.status_code < 400:

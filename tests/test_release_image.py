@@ -1,6 +1,7 @@
 """Release immutability, provenance gates and registry failure policy."""
 from contextlib import nullcontext
 import importlib.util
+import json
 from pathlib import Path
 import re
 import sys
@@ -176,7 +177,10 @@ def test_release_manifest_requires_both_native_gates_and_no_pr_publication():
     assert 'scripts/verify_release_image.py' in verification["run"]
     assert 'containerimage.config.digest' not in verification["run"]
     promotion = jobs["promote-qualified-rc"]
-    assert promotion["if"] == "needs.preflight.outputs.prerelease == 'false'"
+    assert promotion["if"] == ("needs.preflight.outputs.prerelease == 'false' "
+                               "&& needs.preflight.outputs.candidate != ''")
+    native_gate = "needs.preflight.outputs.prerelease == 'true' || needs.preflight.outputs.candidate == ''"
+    assert jobs["native-image"]["if"] == jobs["manifest"]["if"] == native_gate
     assert any(step.get('run') == 'python scripts/promote_release_image.py --publish'
                for step in promotion['steps'])
     base = yaml.safe_load(Path("compose.yaml").read_text())["services"]["degiro-sync"]
@@ -204,3 +208,33 @@ def test_highest_candidate_uses_numeric_order_and_names_mismatch():
     with pytest.raises(RuntimeError, match='requires a qualified release candidate'):
         release.highest_candidate_source("v1.2.3", [], lambda _: pytest.fail("No candidate"))
     release.highest_candidate_source("v1.2.3-rc.11", tags, lambda _: pytest.fail("Candidate"))
+
+
+def test_stable_without_rc_is_allowed_only_for_n0_prs(monkeypatch):
+    spec = importlib.util.spec_from_file_location("promote_release_image", Path("scripts/promote_release_image.py"))
+    promote = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(Path("scripts").resolve()))
+    try:
+        spec.loader.exec_module(promote)
+    finally:
+        sys.path.pop(0)
+    pulls = {"c1": [{"number": 1, "merged_at": "t", "labels": [{"name": "release-tier:n0"}]}],
+             "c2": [{"number": 1, "merged_at": "t", "labels": [{"name": "release-tier:n0"}]}]}
+
+    def fake(*args):
+        if args[:2] == ("git", "tag"):
+            return b"v1.2.2\nv1.2.3\nv1.2.3-rc.1\nv0.9.0\n"
+        if args[:2] == ("git", "rev-list"):
+            assert args[2] == "v1.2.2..v1.2.3"
+            return b"c1 c2\n"
+        return json.dumps(pulls[args[2].split("/")[-2]]).encode()
+
+    monkeypatch.setattr(promote, "output", fake)
+    promote.require_n0_only("o/r", "v1.2.3")
+    for bad in ([], [{"number": 2, "merged_at": None, "labels": [{"name": "release-tier:n0"}]}],
+                [{"number": 2, "merged_at": "t", "labels": [{"name": "release-tier:n1"}]}],
+                [{"number": 2, "merged_at": "t", "labels": []}],
+                [{"number": 2, "merged_at": "t", "labels": [{"name": "release-tier:n0"}, {"name": "release-tier:n1"}]}]):
+        pulls["c2"] = bad
+        with pytest.raises(RuntimeError):
+            promote.require_n0_only("o/r", "v1.2.3")

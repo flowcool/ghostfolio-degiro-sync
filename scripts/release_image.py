@@ -113,7 +113,8 @@ def main():
         def resolve(value):
             return subprocess.check_output(["git", "rev-parse", value + "^{commit}"],
                                            text=True, timeout=15).strip()
-        highest_candidate_source(tag, tags, resolve)
+        if tags:  # no RC: n0 stable, gated by promote_release_image.require_n0_only
+            highest_candidate_source(tag, tags, resolve)
         if args.registry_login:
             phase = "registry login"
             registry_login(os.environ["GITHUB_ACTOR"], os.environ["GH_TOKEN"])
