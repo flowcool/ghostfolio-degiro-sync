@@ -4,7 +4,7 @@ certifi==2026.11.20
     # via requests
 charset-normalizer==3.5.3
     # via requests
-idna==3.20
+idna==3.21
     # via requests
 pyyaml==6.0.4
 requests==2.34.2
@@ -25,8 +25,8 @@ typing-inspection==0.4.5
 wrapt==2.5.2
 
 # Reused IBKR isolated Apprise worker dependency closure.
-apprise==2.3.0
+apprise==2.4.0
 click==8.5.1
-markdown==3.11.3
+markdown==3.11.4
 oauthlib==4.0.1
 requests-oauthlib==2.0.0
