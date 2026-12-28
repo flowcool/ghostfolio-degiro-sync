@@ -17,7 +17,7 @@ env:
 
 jobs:
   preflight:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -172,7 +172,7 @@ jobs:
   manifest:
     needs: [preflight, native-image]
     if: needs.preflight.outputs.prerelease == 'true' || needs.preflight.outputs.candidate == ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -264,7 +264,7 @@ jobs:
   promote-qualified-rc:
     needs: preflight
     if: needs.preflight.outputs.prerelease == 'false' && needs.preflight.outputs.candidate != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
