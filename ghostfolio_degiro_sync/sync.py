@@ -489,10 +489,14 @@ def prospective_snapshot(config: Any, snapshot: Any, target: Any, existing_body:
             before = opening[collection]
             actual = [row for row in snapshot[collection]
                 if accounting_module.prospective_instant(row["date"]) <= cutover]
-            def signatures(items: Any, collection: str=collection) -> Any:
+            def signatures(items: Any, peers: Any, collection: str=collection) -> Any:
+                if collection == "transactions":
+                    by_id = {row.get("id"): row for row in peers}
+                    return Counter(journal_module.evidence_digest(accounting_module.execution_overlap_row(
+                        row, by_id.get(row.get("id"), {}))) for row in items)
                 return Counter(journal_module.evidence_digest({key: value for key, value in row.items()
-                    if collection != "cash_movements" or key != "balance"}) for row in items)
-            if signatures(before) != signatures(actual):
+                    if key != "balance"}) for row in items)
+            if signatures(before, actual) != signatures(actual, before):
                 raise RuntimeError("Late or changed pre-cutover source event")
             result[collection] = [row for row in snapshot[collection]
                 if accounting_module.prospective_instant(row["date"]) > cutover]

@@ -650,6 +650,27 @@ def test_overlap_multiplicity_and_timezone_cutover_are_exact(prospective_account
         sync_account(prospective_account)
 
 
+def test_prospective_pre_cutover_execution_allows_equivalent_missing_brokerage(
+        prospective_account, evidence):
+    config, snapshot, destination = prospective_account
+    loaded, _, _ = evidence
+    captured = {**snapshot['transactions'][0], 'id': 8, 'date': '2025-12-31T10:00:00Z'}
+    loaded['captures']['broker']['transactions'] = [captured]
+    reread = {key: value for key, value in captured.items() if key != 'feeInBaseCurrency'}
+    snapshot['transactions'].append(reread)
+
+    def select():
+        return sync_module.select_account_activities(
+            config, snapshot, destination['account'], destination['activities'], MAPPING, QUOTES,
+            now=datetime.fromisoformat(snapshot['fetched_at']), prospective_evidence=loaded)
+
+    assert len(select().selection.proposals) == 3
+    assert captured['feeInBaseCurrency'] == -.05 and 'feeInBaseCurrency' not in reread
+    reread['totalFeesInBaseCurrency'] = '-0.16'
+    with pytest.raises(RuntimeError, match='Late or changed pre-cutover'):
+        select()
+
+
 def test_missing_protected_legacy_and_new_pre_cutover_rows_refuse(prospective_account):
     config, snapshot, destination = prospective_account
     config['dry_run'] = False

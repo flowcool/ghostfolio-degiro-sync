@@ -2,7 +2,7 @@
 
 import re
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from importlib.resources import files
 from math import isfinite
 from pathlib import Path
@@ -10,7 +10,7 @@ from typing import Any, TypeGuard, cast
 
 import yaml
 
-from ghostfolio_degiro_sync import currencies
+from ghostfolio_degiro_sync import currencies, diagnostics
 from ghostfolio_degiro_sync import identity as identity_module
 
 # Arithmetic units are independent from destination recognition.
@@ -28,19 +28,69 @@ API_FORMAT_ERRORS = {
     "fx_schema": "DEGIRO import blocked: incompatible execution FX format",
     "unknown": "DEGIRO import blocked: unrecognized API history format",
 }
+_BROKERAGE_FIELD = "feeInBaseCurrency"
+_EXECUTION_FIELDS = ("quantity", "price", "total", "totalInBaseCurrency", "fxRate",
+                     "grossFxRate", _BROKERAGE_FIELD, "autoFxFeeInBaseCurrency",
+                     "totalFeesInBaseCurrency")
+
+
+def _financial_value(value: object) -> Decimal | diagnostics.ExecutionFieldIssue:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if not isinstance(value, (int, float, str, Decimal)):
+        return "other_type"
+    try:
+        result = Decimal(str(value))
+    except InvalidOperation:
+        return "text"
+    if not result.is_finite():
+        return "not_finite"
+    if result and not -300 < result.adjusted() < 16:
+        return "out_of_range"
+    return result
 
 
 def financial_decimal(value: object) -> Decimal:
     """Reject absent, boolean and non-finite financial values without echoing data."""
-    if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
-        raise RuntimeError("Invalid financial value")
-    try:
-        result = Decimal(str(value))
-    except InvalidOperation:
-        raise RuntimeError("Invalid financial value") from None
-    if not result.is_finite() or (result and not -300 < result.adjusted() < 16):
+    result = _financial_value(value)
+    if not isinstance(result, Decimal):
         raise RuntimeError("Invalid financial value")
     return result
+
+
+def _execution_brokerage(trade: dict[str, Any], total: Decimal, autofx: Decimal) -> Decimal:
+    if _BROKERAGE_FIELD in trade:
+        return financial_decimal(trade[_BROKERAGE_FIELD])
+    if not autofx:
+        return total
+    if not total:
+        return autofx.copy_negate()
+    # Keep every decimal place, even when the source amounts have different scales.
+    least_place = min(cast(int, total.as_tuple().exponent), cast(int, autofx.as_tuple().exponent))
+    with localcontext() as context:
+        context.prec = max(total.adjusted(), autofx.adjusted()) - least_place + 2
+        return total - autofx
+
+
+def _execution_field_issues(row: dict[str, Any]) -> dict[str, diagnostics.ExecutionFieldIssue]:
+    issues: dict[str, diagnostics.ExecutionFieldIssue] = {}
+    for field in _EXECUTION_FIELDS:
+        if field not in row:
+            if field != _BROKERAGE_FIELD:
+                issues[field] = "missing"
+            continue
+        try:
+            value = _financial_value(row[field])
+        except ValueError:
+            # An integer can exceed Python's integer-to-string conversion limit.
+            value = "out_of_range"
+        if not isinstance(value, Decimal):
+            issues[field] = value
+        elif field in ("fxRate", "grossFxRate") and value <= 0:
+            issues[field] = "not_positive"
+    return issues
 
 
 def check_api_import_format(snapshot: object) -> None:
@@ -54,16 +104,23 @@ def check_api_import_format(snapshot: object) -> None:
     if any(row.get("type") in ("CASH_FUND_NAV_CHANGE", "CASH_FUND_TRANSACTION")
            for row in snapshot["cash_movements"]):
         raise RuntimeError(API_FORMAT_ERRORS["legacy_cash"])
-    fields = ("quantity", "price", "total", "totalInBaseCurrency", "fxRate",
-              "grossFxRate", "feeInBaseCurrency", "autoFxFeeInBaseCurrency",
-              "totalFeesInBaseCurrency")
-    for row in snapshot["transactions"]:
+    rows = snapshot["transactions"]
+    # Keep the first rejection and the per-row financial-before-FX precedence.
+    for row in rows:
         try:
-            numbers = {field: financial_decimal(row.get(field)) for field in fields}
+            numbers = {field: financial_decimal(row.get(field)) for field in _EXECUTION_FIELDS
+                       if field != _BROKERAGE_FIELD or field in row}
         except RuntimeError:
-            raise RuntimeError(API_FORMAT_ERRORS["financial_schema"]) from None
+            message = API_FORMAT_ERRORS["financial_schema"]
+            break
         if numbers["fxRate"] <= 0 or numbers["grossFxRate"] <= 0:
-            raise RuntimeError(API_FORMAT_ERRORS["fx_schema"])
+            message = API_FORMAT_ERRORS["fx_schema"]
+            break
+    else:
+        return
+    raise diagnostics.execution_format_error(
+        message, len(rows), ((row.keys(), _execution_field_issues(row)) for row in rows),
+    )
 
 
 def named_values(rows: Any) -> dict[str, Any]:
@@ -162,10 +219,11 @@ def convert_trade_to_activity(trade: Any, product: Any, source_account: Any, tar
     if any(abs(total / rate - base_total) > CURRENCY_QUANTA[base_currency]
            for rate in (fx, gross_fx)):
         raise RuntimeError("DEGIRO FX direction or base total is inconsistent")
-    brokerage = financial_decimal(trade.get("feeInBaseCurrency"))
     autofx = financial_decimal(trade.get("autoFxFeeInBaseCurrency"))
     fees = financial_decimal(trade.get("totalFeesInBaseCurrency"))
-    if any(value > 0 for value in (brokerage, autofx, fees)) or fees != brokerage + autofx:
+    brokerage = _execution_brokerage(trade, fees, autofx)
+    if (any(value > 0 for value in (brokerage, autofx, fees))
+            or (_BROKERAGE_FIELD in trade and fees != brokerage + autofx)):
         raise RuntimeError("Inconsistent DEGIRO execution fees")
     for field, expected in (("totalPlusFeeInBaseCurrency", base_total + brokerage),
                             ("totalPlusAllFeesInBaseCurrency", base_total + fees)):
@@ -457,11 +515,12 @@ def reconcile_execution_costs(classified: Any, transactions: Any, base_currency:
             raise RuntimeError("Unverified or ambiguous DEGIRO execution cost")
         trade = candidates[0]
         identity = identity_module.broker_identity(trade.get("id"))
-        brokerage = financial_decimal(trade.get("feeInBaseCurrency"))
         autofx = financial_decimal(trade.get("autoFxFeeInBaseCurrency"))
         total = financial_decimal(trade.get("totalFeesInBaseCurrency"))
-        if (identity in matched or brokerage >= 0 or autofx > 0
-                or total != brokerage + autofx or financial_decimal(row["change"]) != brokerage
+        brokerage = _execution_brokerage(trade, total, autofx)
+        if (identity in matched or brokerage >= 0 or autofx > 0 or total > 0
+                or (_BROKERAGE_FIELD in trade and total != brokerage + autofx)
+                or financial_decimal(row["change"]) != brokerage
                 or (trade.get("orderId") is not None and trade["orderId"] != row["orderId"])):
             raise RuntimeError("DEGIRO execution cost does not reconcile")
         matched.add(identity)
@@ -639,6 +698,20 @@ def validate_cash_yield_identity(activity: dict[str, Any], namespace: str) -> No
             raise RuntimeError("Invalid canonical DEGIRO cash yield evidence")
 
 
+def execution_overlap_row(row: dict[str, Any], peer: dict[str, Any]) -> dict[str, Any]:
+    """Align the absent brokerage key for comparison only when both values agree."""
+    if _BROKERAGE_FIELD in row or _BROKERAGE_FIELD not in peer:
+        return row
+    if _execution_field_issues(row) or _execution_field_issues(peer):
+        return row
+    total = financial_decimal(row["totalFeesInBaseCurrency"])
+    autofx = financial_decimal(row["autoFxFeeInBaseCurrency"])
+    brokerage = financial_decimal(peer[_BROKERAGE_FIELD])
+    if brokerage != _execution_brokerage(row, total, autofx):
+        return row
+    return {**row, _BROKERAGE_FIELD: peer[_BROKERAGE_FIELD]}
+
+
 def merge_history(existing: list[dict[str, Any]], rows: list[dict[str, Any]], require_ids: bool=True, cash: bool=False, identity_field: str="id") -> list[dict[str, Any]]:
     """Keep equal overlap rows once; reject missing identities or conflicting content."""
     for row in rows:
@@ -653,8 +726,12 @@ def merge_history(existing: list[dict[str, Any]], rows: list[dict[str, Any]], re
             continue
         matched = [item for item in existing if str(item.get(identity_field)) == str(identity)]
         if matched:
-            first = {key: value for key, value in matched[0].items() if not cash or key != "balance"}
-            second = {key: value for key, value in row.items() if not cash or key != "balance"}
+            first, second = matched[0], row
+            if cash:
+                first = {key: value for key, value in first.items() if key != "balance"}
+                second = {key: value for key, value in second.items() if key != "balance"}
+            elif identity_field == "id":
+                first, second = execution_overlap_row(first, second), execution_overlap_row(second, first)
             if first != second:
                 raise RuntimeError("Conflicting DEGIRO overlap identity")
         else:

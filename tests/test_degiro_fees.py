@@ -40,6 +40,20 @@ def test_commission_and_autofx_are_already_execution_costs(snapshot):
     assert trade['fee'] == pytest.approx(.165)
 
 
+def test_missing_brokerage_requires_exact_match_when_commission_is_returned(snapshot):
+    trade = snapshot['transactions'][0]
+    del trade['feeInBaseCurrency']
+    snapshot['cash_movements'].pop()
+    assert normalize(snapshot) == []
+    trade['totalFeesInBaseCurrency'] = '-0.1500000000000000000000000000000000000001'
+    with pytest.raises(RuntimeError, match='DEGIRO execution cost does not reconcile'):
+        normalize(snapshot)
+    trade['totalFeesInBaseCurrency'] = '-0.15'
+    snapshot['cash_movements'][0]['change'] = '-0.06'
+    with pytest.raises(RuntimeError, match='DEGIRO execution cost does not reconcile'):
+        normalize(snapshot)
+
+
 def test_overlap_is_deduplicated_but_separate_fee_rows_remain(snapshot):
     duplicate = deepcopy(snapshot['cash_movements'][1])
     duplicate['balance'] = 100
