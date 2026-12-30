@@ -10,7 +10,7 @@ from typing import Any, TypeGuard, cast
 
 import yaml
 
-from ghostfolio_degiro_sync import currencies
+from ghostfolio_degiro_sync import currencies, diagnostics
 from ghostfolio_degiro_sync import identity as identity_module
 
 # Arithmetic units are independent from destination recognition.
@@ -28,19 +28,53 @@ API_FORMAT_ERRORS = {
     "fx_schema": "DEGIRO import blocked: incompatible execution FX format",
     "unknown": "DEGIRO import blocked: unrecognized API history format",
 }
+_EXECUTION_FIELDS = ("quantity", "price", "total", "totalInBaseCurrency", "fxRate",
+                     "grossFxRate", "feeInBaseCurrency", "autoFxFeeInBaseCurrency",
+                     "totalFeesInBaseCurrency")
+
+
+def _financial_value(value: object) -> Decimal | diagnostics.ExecutionFieldIssue:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if not isinstance(value, (int, float, str, Decimal)):
+        return "other_type"
+    try:
+        result = Decimal(str(value))
+    except InvalidOperation:
+        return "text"
+    if not result.is_finite():
+        return "not_finite"
+    if result and not -300 < result.adjusted() < 16:
+        return "out_of_range"
+    return result
 
 
 def financial_decimal(value: object) -> Decimal:
     """Reject absent, boolean and non-finite financial values without echoing data."""
-    if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
-        raise RuntimeError("Invalid financial value")
-    try:
-        result = Decimal(str(value))
-    except InvalidOperation:
-        raise RuntimeError("Invalid financial value") from None
-    if not result.is_finite() or (result and not -300 < result.adjusted() < 16):
+    result = _financial_value(value)
+    if not isinstance(result, Decimal):
         raise RuntimeError("Invalid financial value")
     return result
+
+
+def _execution_field_issues(row: dict[str, Any]) -> dict[str, diagnostics.ExecutionFieldIssue]:
+    issues: dict[str, diagnostics.ExecutionFieldIssue] = {}
+    for field in _EXECUTION_FIELDS:
+        if field not in row:
+            issues[field] = "missing"
+            continue
+        try:
+            value = _financial_value(row[field])
+        except ValueError:
+            # An integer can exceed Python's integer-to-string conversion limit.
+            value = "out_of_range"
+        if not isinstance(value, Decimal):
+            issues[field] = value
+        elif field in ("fxRate", "grossFxRate") and value <= 0:
+            issues[field] = "not_positive"
+    return issues
 
 
 def check_api_import_format(snapshot: object) -> None:
@@ -54,16 +88,22 @@ def check_api_import_format(snapshot: object) -> None:
     if any(row.get("type") in ("CASH_FUND_NAV_CHANGE", "CASH_FUND_TRANSACTION")
            for row in snapshot["cash_movements"]):
         raise RuntimeError(API_FORMAT_ERRORS["legacy_cash"])
-    fields = ("quantity", "price", "total", "totalInBaseCurrency", "fxRate",
-              "grossFxRate", "feeInBaseCurrency", "autoFxFeeInBaseCurrency",
-              "totalFeesInBaseCurrency")
-    for row in snapshot["transactions"]:
+    rows = snapshot["transactions"]
+    # Keep the first rejection and the per-row financial-before-FX precedence.
+    for row in rows:
         try:
-            numbers = {field: financial_decimal(row.get(field)) for field in fields}
+            numbers = {field: financial_decimal(row.get(field)) for field in _EXECUTION_FIELDS}
         except RuntimeError:
-            raise RuntimeError(API_FORMAT_ERRORS["financial_schema"]) from None
+            message = API_FORMAT_ERRORS["financial_schema"]
+            break
         if numbers["fxRate"] <= 0 or numbers["grossFxRate"] <= 0:
-            raise RuntimeError(API_FORMAT_ERRORS["fx_schema"])
+            message = API_FORMAT_ERRORS["fx_schema"]
+            break
+    else:
+        return
+    raise diagnostics.execution_format_error(
+        message, len(rows), ((row.keys(), _execution_field_issues(row)) for row in rows),
+    )
 
 
 def named_values(rows: Any) -> dict[str, Any]:

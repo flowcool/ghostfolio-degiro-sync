@@ -2,9 +2,11 @@
 
 import logging
 import re
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +30,59 @@ FAILURE_DIAGNOSTICS = frozenset(
        ("sync", "failed"), ("output", "destination"), ("output", "write"),
        ("ghostfolio", "authentication"), ("ghostfolio", "transport"),
        ("ghostfolio", "account_read"), ("ghostfolio", "activities_read")])
+
+type ExecutionFieldIssue = Literal[
+    "missing", "null", "boolean", "text", "not_finite", "out_of_range",
+    "other_type", "not_positive",
+]
+
+# Raw camelCase fields from the pinned connector's HistoryItem model.
+_KNOWN_EXECUTION_KEYS = frozenset({
+    "autoFxFeeInBaseCurrency", "buysell", "counterParty", "date",
+    "executingEntityId", "feeInBaseCurrency", "fxRate", "grossFxRate", "id",
+    "nettFxRate", "orderTypeId", "price", "productId", "quantity", "total",
+    "totalFeesInBaseCurrency", "totalInBaseCurrency", "totalPlusAllFeesInBaseCurrency",
+    "totalPlusFeeInBaseCurrency", "transfered", "tradingVenue", "transactionTypeId",
+})
+_EXECUTION_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,40}")
+
+
+@dataclass(frozen=True)
+class ExecutionFormatSummary:
+    rejected: int
+    total: int
+    fields: tuple[tuple[str, ExecutionFieldIssue, int], ...]
+    transaction_type_present: int
+    product_present: int
+    unexpected_keys: tuple[str, ...]
+
+
+def execution_format_error(
+    message: str, total: int,
+    rows: Iterable[tuple[Collection[object], dict[str, ExecutionFieldIssue]]],
+) -> RuntimeError:
+    """Attach an aggregate built from keys and issue codes only."""
+    fields: Counter[tuple[str, ExecutionFieldIssue]] = Counter()
+    unexpected_keys: set[str] = set()
+    rejected = transaction_type_present = product_present = 0
+    for keys, issues in rows:
+        if not issues:
+            continue
+        rejected += 1
+        fields.update(issues.items())
+        transaction_type_present += "transactionTypeId" in keys
+        product_present += "productId" in keys
+        for key in keys:
+            if len(unexpected_keys) == 20:
+                break
+            if type(key) is str and key not in _KNOWN_EXECUTION_KEYS and _EXECUTION_KEY.fullmatch(key):
+                unexpected_keys.add(key)
+    error = RuntimeError(message)
+    error.__dict__["execution_format_summary"] = ExecutionFormatSummary(
+        rejected, total, tuple((field, kind, count) for (field, kind), count in sorted(fields.items())),
+        transaction_type_present, product_present, tuple(sorted(unexpected_keys)),
+    )
+    return error
 
 
 def failure_diagnostic(error: Any) -> Any:
@@ -58,6 +113,14 @@ def diagnostic_boundary(stage: Any, reason: Any) -> Iterator[None]:
 def log_failure(message: Any, error: Any, fallback: Any=("sync", "failed")) -> Any:
     stage, reason = failure_diagnostic(error) or fallback
     log.error("%s; stage=%s reason=%s", message, stage, reason)
+    summary = getattr(error, "execution_format_summary", None)
+    if isinstance(summary, ExecutionFormatSummary):
+        log.error("DEGIRO execution format: rejected_rows=%d/%d fields=%s "
+                  "transactionTypeId_present=%d productId_present=%d unexpected_keys=%s",
+                  summary.rejected, summary.total,
+                  ",".join(f"{field}/{kind}={count}" for field, kind, count in summary.fields),
+                  summary.transaction_type_present, summary.product_present,
+                  ",".join(summary.unexpected_keys) or "-")
 
 
 @contextmanager

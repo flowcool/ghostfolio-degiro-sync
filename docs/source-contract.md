@@ -106,7 +106,12 @@ and nonpositive FX rates produce separate incompatible-contract errors. A zero
 rate is not automatically evidence that an API response is old.
 
 Errors are fixed strings, preserved through the sanitized broker reader and both
-CLI modes. Only the exact cash-overview `data: {}` envelope is an empty cash
+CLI modes. Execution financial and FX failures also log one summary with the
+rejected and total row counts, field names and fixed issue counts, and the number
+of rejected rows containing each of `transactionTypeId` and `productId`. The
+summary includes up to 20 unexpected top-level key names that match
+`^[A-Za-z][A-Za-z0-9_]{0,40}$` and contains no row values.
+Only the exact cash-overview `data: {}` envelope is an empty cash
 collection; other unknown envelopes are never converted to empty history. Known legacy detection stops before merging cash events or any
 financial dispatch; preflight still validates the entire account afterward for
 compatible shapes. No missing amount, identity, currency or rate is synthesized.
