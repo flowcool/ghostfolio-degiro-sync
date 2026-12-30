@@ -6,9 +6,9 @@ charset-normalizer==3.5.3
     # via requests
 idna==3.22
     # via requests
-pyyaml==6.0.4
+pyyaml==6.0.5
 requests==2.34.2
-urllib3==2.8.0
+urllib3==2.8.1
     # via requests
 
 # DEGIRO connector and complete additional dependency closure.
