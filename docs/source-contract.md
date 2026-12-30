@@ -19,9 +19,11 @@ use it as the current balance. All financial event fields must still agree.
 
 ## History and statement comparison
 
-Window overlap compares stable IDs and exact financial fields, excluding only
-derived cash `balance`. Cash statements use local offset timestamps and minute
-precision, and UTF-8 decoding is validated. Order history is diagnostic and cannot
+Window overlap compares stable IDs and exact financial fields. It excludes
+derived cash `balance` and accepts an absent execution brokerage key when the
+derived amount equals the explicit amount in the other row. Cash statements use
+local offset timestamps and minute precision, and UTF-8 decoding is validated.
+Order history is diagnostic and cannot
 establish execution completeness. Cash-sweep annotations without amounts remain
 distinct from cash-only signed sweep transfers. Private account history is not
 community compatibility evidence or a proof of global broker retention limits.
@@ -83,10 +85,17 @@ type; broker tickers do not establish Yahoo identities.
 For the three observed cross-currency executions, `fxRate` and `grossFxRate`
 reconstruct base total from security-currency total to one base-currency cent.
 `nettFxRate` does not; never use it to apply fees a second time. Base currency is
-EUR. All brokerage and AutoFX fees are negative and
-`totalFeesInBaseCurrency = feeInBaseCurrency + autoFxFeeInBaseCurrency`.
-Each brokerage cash row has a unique matching execution on exact timestamp and
-product; its EUR change equals that execution's `feeInBaseCurrency` exactly.
+EUR. Brokerage, AutoFX and total fees must each be zero or negative. When
+`feeInBaseCurrency` is present, it must be numeric and its sum with AutoFX must
+equal the total fee. On 2026-12-30 all transactions in the observed read-only
+response omitted `feeInBaseCurrency`. For an absent key only, brokerage equals
+`totalFeesInBaseCurrency - autoFxFeeInBaseCurrency` in exact decimal arithmetic.
+The imported fee still uses `totalFeesInBaseCurrency`.
+Each brokerage cash row must match one execution on exact timestamp and product,
+and its EUR change must equal the execution's brokerage exactly. When present,
+`totalPlusFeeInBaseCurrency` must match the base total plus brokerage within the
+existing base-currency quantum. The fetched interval does not establish when a
+brokerage cash row becomes available, so its absence alone does not block import.
 These cash rows must not become separate FEE activities in addition to execution
 fees. Unknown signs/rates, refunds, multiple candidate matches or unsupported units
 remain fail-closed. Unobserved BUY/unit cases need validation in their owning gate.
@@ -114,7 +123,8 @@ summary includes up to 20 unexpected top-level key names that match
 Only the exact cash-overview `data: {}` envelope is an empty cash
 collection; other unknown envelopes are never converted to empty history. Known legacy detection stops before merging cash events or any
 financial dispatch; preflight still validates the entire account afterward for
-compatible shapes. No missing amount, identity, currency or rate is synthesized.
+compatible shapes. The brokerage derivation uses two reported amounts. All
+other required amounts, identities, currencies and rates must be supplied.
 Read-only diagnostics still guarantee logout and retain credential privacy.
 Future historical support is separately tracked; these messages do not broaden
 import support or authorize a cash/category exception.

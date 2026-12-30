@@ -96,6 +96,17 @@ def test_complete_first_run_and_zero_candidates_on_repeat(snapshot):
     assert second['proposed'] == [] and cash == [('target-a', 12.3)]
 
 
+def test_missing_brokerage_field_does_not_repropose_imported_execution(snapshot):
+    original = run(snapshot)['proposed']
+    existing = [opening_holding(), *[activity_row(activity, str(i)) for i, activity in enumerate(original)]]
+    del snapshot['transactions'][0]['feeInBaseCurrency']
+    before = deepcopy(snapshot)
+    repeat = run(snapshot, existing)
+    assert repeat['proposed'] == []
+    assert repeat['exclusions']['already_imported'] == 3
+    assert snapshot == before
+
+
 def test_identical_pending_duplicates_are_kept_once(snapshot):
     snapshot['transactions'].append(deepcopy(snapshot['transactions'][0]))
     result = run(snapshot)
