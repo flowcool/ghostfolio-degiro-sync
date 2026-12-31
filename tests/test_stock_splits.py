@@ -233,9 +233,18 @@ REGISTER_SPLIT = "Register the stock split or correct its ratio on the Ghostfoli
 
 
 @pytest.mark.parametrize("body,status", [({"splits": []}, 200), ({}, 200), (None, 404)])
-def test_missing_split_registration(split_account, profile_sync, caplog, body, status):
-    split_account[2]["activities"]["activities"][0]["quantity"] = 30
-    assert profile_sync[0](profile=response(body, status), cli=True) == 1
+@pytest.mark.parametrize("sale", [None, "pending", "stored"])
+def test_missing_split_registration(split_account, profile_sync, caplog, body, status, sale):
+    _, _, destination = split_account
+    run, _, _ = profile_sync
+    destination["activities"]["activities"][0]["quantity"] = 30
+    if sale:
+        add_sale(split_account, 72)
+    if sale == "stored":
+        pending, = run()["proposed"]
+        destination["activities"]["activities"].append(activity_row(pending, "stored-sale"))
+        destination["activities"]["count"] += 1
+    assert run(profile=response(body, status), cli=True) == 1
     assert REGISTER_SPLIT in caplog.text
 
 
@@ -351,8 +360,9 @@ def test_split_profile_transport(monkeypatch, status, body, expected):
                 ghostfolio.read_stock_splits(session, host, "TEST")
         else:
             assert ghostfolio.read_stock_splits(session, host, "TEST") == expected
-        for method, path in (("GET", "asset/OTHER/TEST"), ("GET", "asset/YAHOO/TEST/more"),
-                             ("POST", "asset-profiles/YAHOO/TEST"), ("DELETE", "asset/YAHOO/TEST")):
+        for method, path in (("GET", "/api/v1/asset/OTHER/TEST"), ("GET", "/api/v1/asset/YAHOO/TEST/more"),
+                             ("GET", "/api%2Fv1%2Fasset%2FYAHOO%2FX"),
+                             ("POST", "/api/v1/asset-profiles/YAHOO/TEST"), ("DELETE", "/api/v1/asset/YAHOO/TEST")):
             with pytest.raises(RuntimeError, match="approved sync boundary"):
-                session.request(method, f"{host}/api/v1/{path}")
+                session.request(method, host + path)
     assert paths == ["/api/v1/asset-profiles/YAHOO/TEST"] + (["/api/v1/asset/YAHOO/TEST"] if status == 403 else [])

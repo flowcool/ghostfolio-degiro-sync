@@ -3,9 +3,9 @@
 import csv
 import io
 from collections import Counter
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from fractions import Fraction
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -59,7 +59,6 @@ def select_account_activities(config: Any, snapshot: Any, target_account: Any, e
         raise RuntimeError("Ghostfolio target account excluded or redacted")
     prospective = config.get("sync_mode", "full_history") == "prospective"
     rolling = config.get("sync_mode") == "rolling"
-    source_trades = snapshot["transactions"] if rolling else ()
     profiles = dict(journal["document"].get("profiles", {})) if journal is not None else {}
     context: Any = None
     if prospective:
@@ -68,9 +67,9 @@ def select_account_activities(config: Any, snapshot: Any, target_account: Any, e
             evidence=prospective_evidence, now=now, profiles=profiles)
     else:
         existing, quantities = ghostfolio_module.index_existing_activities(existing_body, target_account, now=now,
-            allow_unverified_currency=rolling, splits=splits if rolling else None)
+            allow_unverified_currency=rolling, splits=splits if rolling else None, check_negative=not rolling)
     if rolling:
-        snapshot = rolling_snapshot(snapshot, journal)
+        raw_snapshot, snapshot = snapshot, rolling_snapshot(snapshot, journal)
     balance = accounting_module.current_cash_balance(snapshot, target_account, source, now)
     if prospective:
         activities = context["activities"]
@@ -94,20 +93,20 @@ def select_account_activities(config: Any, snapshot: Any, target_account: Any, e
     if any(identity_module.canonical_comment(row["comment"], row["type"]) in profiles for row in pending):
         raise RuntimeError("Recorded MANUAL activity would be imported again")
     trades = [activity for activity in pending if activity["type"] in ("BUY", "SELL")]
-    accounting_module.reconcile_trade_holdings(trades, [row for row in existing if str(row.get("comment") or "").startswith("DEGIRO#")]
-                             if rolling else existing, quantities, splits=splits if rolling else None)
     if rolling:
         expected = dict(quantities)
         for activity in trades:
             key = (target_account["id"], activity["symbol"])
             expected[key] = accounting_module.add_adjusted_quantity(expected.get(key, 0), activity, splits)
-        broker = broker_stock_holdings(snapshot, target_account, mapping, quote_currencies, exact=True)
-        mismatched = {key[1] for key in expected.keys() | broker.keys() if expected.get(key, 0) != broker.get(key, 0)}
+        mismatched = holding_differences(expected, broker_stock_holdings(snapshot, target_account, mapping, quote_currencies))
         if mismatched:
+            normal_ids = {row["id"] for row in snapshot["transactions"]}
             if any(mapping.get(snapshot["products"][identity_module.broker_identity(row["productId"])]["isin"]) in mismatched
-                   for row in source_trades if "feeInBaseCurrency" not in row):
+                   for row in raw_snapshot["transactions"] if row["id"] not in normal_ids):
                 raise RuntimeError("Register the stock split or correct its ratio on the Ghostfolio asset profile, then run again")
             raise RuntimeError("Rolling broker holdings do not reconcile")
+        if any(quantity < 0 for quantity in quantities.values()):
+            raise RuntimeError("Negative existing target holding blocks synchronization")
         known = {identity_module.parse_identity(a["comment"], a["type"]): ghostfolio_module.ownership_signature(a) for a in activities}
         start = date.fromisoformat(snapshot["from_date"])
 
@@ -117,6 +116,8 @@ def select_account_activities(config: Any, snapshot: Any, target_account: Any, e
                     and accounting_module.prospective_instant(row["date"]).astimezone(ZoneInfo("Europe/Zurich")).date() >= start
                     and known.get(identity_module.parse_identity(row["comment"], row["type"])) != ghostfolio_module.ownership_signature(row)):
                 raise RuntimeError("Unproved rolling destination activity")
+    accounting_module.reconcile_trade_holdings(trades, [row for row in existing if str(row.get("comment") or "").startswith("DEGIRO#")]
+                             if rolling else existing, quantities, splits=splits if rolling else None)
     if not dry_run and not prospective and not rolling and snapshot.get("history_completeness_verified") is not True:
         raise RuntimeError("Unverified DEGIRO history completeness blocks live writes")
     if target_account["id"] in config.get("_uncertain_import_accounts", set()):
@@ -229,10 +230,9 @@ def synchronize_locked(config: Any, snapshot: Any, target_account: Any, existing
             "basis_status": context["basis_status"] if context else None}
 
 
-def broker_stock_holdings(snapshot: Any, target_account: Any, mapping: Any, quote_currencies: Any, *,
-                          exact: bool = False) -> dict[tuple[str, str], Decimal | Fraction]:
+def broker_stock_holdings(snapshot: Any, target_account: Any, mapping: Any, quote_currencies: Any) -> dict[tuple[str, str], Decimal]:
     """Decode every held security; missing metadata, units or instruments block."""
-    quantities: dict[tuple[str, str], Decimal | Fraction] = {}
+    quantities: dict[tuple[str, str], Decimal] = {}
     identities: set[object] = set()
     for row in accounting_module.cash_wrapper_rows(snapshot["update"], "portfolio"):
         fields = accounting_module.named_values(row["value"])
@@ -257,13 +257,16 @@ def broker_stock_holdings(snapshot: Any, target_account: Any, mapping: Any, quot
             raise RuntimeError("Unverified prospective holding mapping")
         currencies.quote_factor(product.get("currency"), quote_currencies.get(symbol))
         key = (target_account["id"], symbol)
-        previous = quantities.get(key, Decimal(0))
-        quantities[key] = Fraction(previous) + Fraction(size) if exact or isinstance(previous, Fraction) else previous + size
+        quantities[key] = quantities.get(key, Decimal(0)) + size
     return {key: value for key, value in quantities.items() if value != 0}
 
 
 def nonzero_holdings(quantities: Any) -> Any:
     return {key: value for key, value in quantities.items() if value != 0}
+
+
+def holding_differences(left: Mapping[tuple[str, str], object], right: Mapping[tuple[str, str], object]) -> set[str]:
+    return {key[1] for key in left.keys() | right.keys() if left.get(key, 0) != right.get(key, 0)}
 
 
 def prospective_opening_context(evidence: Any, config: Any, mapping: Any, quote_currencies: Any, now: datetime | None=None) -> Any:
@@ -609,12 +612,11 @@ def run_sync_locked(config: Any, mapping: Any, quotes: Any, from_date: Any, to_d
             if config.get("sync_mode") == "rolling":
                 _, raw = ghostfolio_module.index_existing_activities(existing, expected_target,
                     allow_unverified_currency=True, splits={}, check_negative=False)
-                broker = broker_stock_holdings(snapshot, expected_target, mapping, quotes, exact=True)
+                broker = broker_stock_holdings(snapshot, expected_target, mapping, quotes)
                 normal = accounting_module.normalize_trades(accounting_module.without_stock_splits(snapshot),
                     expected_target["id"], mapping, quotes)
-                differences = {key[1] for key in raw.keys() | broker.keys() if raw.get(key, 0) != broker.get(key, 0)}
                 splits = {symbol: ghostfolio_module.read_stock_splits(session, config["ghost_host"], symbol)
-                          for symbol in sorted(differences | {row["symbol"] for row in normal})}
+                          for symbol in sorted(holding_differences(raw, broker) | {row["symbol"] for row in normal})}
                 journal_module.recover_confirmed_import(journal, config, existing, splits=splits)
             return synchronize_locked(config, snapshot, target, existing, mapping, quotes,
                 lambda activities: core.ghost_import_activities(config, activities),

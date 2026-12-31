@@ -43,6 +43,7 @@ def test_sync_failure_message(monkeypatch, caplog):
         monkeypatch.setattr(adapter.sync_module, "run_sync", FunctionType(function.__code__, module_globals))
         assert adapter.main(["--sync"]) == 1
         assert ("Fixed package failure" in caplog.text) is visible
+        assert ("DEGIRO sync failed: Fixed package failure" in caplog.text) is visible
         assert ("unknown, incomplete or uncertain" in caplog.text) is not visible
         assert "Fixed package value error" not in caplog.text
         assert SECRET not in caplog.text

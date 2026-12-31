@@ -326,6 +326,7 @@ def add_adjusted_quantity(balance: Decimal | Fraction | int, activity: dict[str,
     quantity = financial_decimal(activity["quantity"])
     if activity["type"] == "SELL":
         quantity = quantity.copy_negate()
+    # None keeps decimal arithmetic. An empty map requests exact raw quantities.
     if splits is None and not isinstance(balance, Fraction):
         return balance + quantity
     adjusted = Fraction(quantity)

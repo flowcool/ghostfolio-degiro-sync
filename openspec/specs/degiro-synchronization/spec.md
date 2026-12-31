@@ -117,7 +117,7 @@ A golden snapshot MAY contain incomplete or unsupported activities belonging to 
 
 Baseline changed: `tests/test_foundation_acceptance.py` currently preserves unsupported inherited holding units but not inherited dividend units. `tests/test_degiro_sync.py` and `tests/test_rolling.py` own selected-account and complete-context refusal.
 
-For synchronization failures, the connector SHALL continue to show messages in `API_FORMAT_ERRORS`, `PROSPECTIVE_FAILURES` and `ROLLING_FAILURES`. For other messages, the connector SHALL show the text if the exception is a `RuntimeError`, the last traceback frame is in the `ghostfolio_degiro_sync` package and that frame's code constants contain the exact exception text. Otherwise use the generic sync message. Keep the existing field diagnostic.
+For synchronization failures, the connector SHALL continue to show messages in `API_FORMAT_ERRORS`, `PROSPECTIVE_FAILURES` and `ROLLING_FAILURES`. For other messages, the connector SHALL show the text with the prefix `DEGIRO sync failed: ` if the exception is a `RuntimeError`, the last traceback frame is in the `ghostfolio_degiro_sync` package and that frame's code constants contain the exact exception text. Otherwise use the generic sync message. Keep the existing field diagnostic.
 
 #### Scenario: Static and dynamic failure reasons
 

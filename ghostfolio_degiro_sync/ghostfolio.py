@@ -99,14 +99,14 @@ def ghost_transport(config: Any, target_account: Any) -> Iterator[Any]:
 
     def send(request: Any, **kwargs: Any) -> Any:
         parts = urlsplit(request.url)
-        origin = f"{parts.scheme}://{parts.netloc}"
+        prefix, _, symbol = parts.path.rpartition("/")
         allowed = (request.method == "GET" and parts.path in
                    ("/api/v1/account", "/api/v1/activities", account_path)) or (
-                   request.method == "GET" and re.fullmatch(
-                       r"/api/v1/(asset-profiles|asset)/YAHOO/(?!\.{1,2}$)[^/\\?#%\x00-\x20\x7f]+", unquote(parts.path))) or (
+                   request.method == "GET" and prefix in ("/api/v1/asset-profiles/YAHOO", "/api/v1/asset/YAHOO")
+                   and re.fullmatch(r"(?!\.{1,2}$)[^/\\?#%\x00-\x20\x7f]+", unquote(symbol))) or (
                    not dry_run and request.method == "POST" and parts.path == "/api/v1/import") or (
                    not dry_run and request.method == "PUT" and parts.path == account_path)
-        if origin != host or parts.query or parts.fragment or not allowed:
+        if f"{parts.scheme}://{parts.netloc}" != host or parts.query or parts.fragment or not allowed:
             raise RuntimeError("Ghostfolio request outside the approved sync boundary")
         read_timeout = (120 if request.method == "GET" and parts.path in ("/api/v1/account", account_path)
                         else 30 if request.method == "PUT" else 60)
