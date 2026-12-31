@@ -11,7 +11,7 @@ The requirements and scenarios below are in `specs/degiro-synchronization/spec.m
 
 ## 2. Show fixed sync failure reasons
 
-- [ ] Keep the existing message lists and their tests. Apply the package and traceback checks to messages outside those lists. Use the generic message if those checks fail.
+- [x] Keep the existing message lists and their tests. Apply the package and traceback checks to messages outside those lists. Use the generic message if those checks fail.
   - Requirement and scenario — Selected-account refusal / Static and dynamic failure reasons.
   - Files — `ghostfolio_degiro_sync/app.py`, `tests/test_failure_diagnostics.py`.
   - Check — `.venv/bin/python -m pytest -q tests/test_failure_diagnostics.py tests/test_api_format.py tests/test_rolling.py`
