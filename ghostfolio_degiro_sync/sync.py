@@ -45,7 +45,7 @@ def select_account_activities(config: Any, snapshot: Any, target_account: Any, e
         raise RuntimeError("Invalid DRY_RUN flag")
     if config.get("sync_mode", "full_history") not in ("full_history", "prospective", "rolling"):
         raise RuntimeError("Invalid synchronization mode")
-    accounting_module.check_api_import_format(snapshot)
+    accounting_module.check_api_import_format(snapshot, exclude_splits=config.get("sync_mode") == "rolling")
     source = identity_module.broker_identity(config.get("source_account"))
     if identity_module.broker_identity(snapshot.get("source_account")) != source:
         raise RuntimeError("DEGIRO configured source account mismatch")
@@ -155,7 +155,8 @@ def synchronize_locked(config: Any, snapshot: Any, target_account: Any, existing
         diagnostics_module.emit_lab_evidence("preview", pending)
         diagnostics_module.emit_lab_evidence("cash", {"accountId": target_account["id"],
             "balance": balance, "currency": snapshot["account_info"]["baseCurrency"]})
-        reconciliation = diagnostics_module.snapshot_reconciliation(diagnostic_snapshot, existing_body, target_account["id"], mapping, quote_currencies)
+        reconciliation = diagnostics_module.snapshot_reconciliation(snapshot if rolling else diagnostic_snapshot,
+            existing_body, target_account["id"], mapping, quote_currencies, exclude_splits=rolling)
         return {"reconciliation": reconciliation, "proposed": pending, "accepted": [], "cash": balance, "dry_run": True,
                 "cash_before": float(accounting_module.financial_decimal(target_account["balance"])),
                 "cash_currency": snapshot["account_info"]["baseCurrency"],
@@ -435,6 +436,7 @@ def rolling_snapshot(snapshot: Any, journal: Any) -> Any:
                         raise RuntimeError("Future rolling cash value date")
             result[collection] = rows
         prospective_statement_matches(result)
+        result = accounting_module.without_stock_splits(result)
         prospective_execution_cash(result)
         result["history_completeness_verified"] = False
         return result

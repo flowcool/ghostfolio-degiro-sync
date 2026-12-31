@@ -18,7 +18,7 @@ The requirements and scenarios below are in `specs/degiro-synchronization/spec.m
 
 ## 3. Prove the source split before import
 
-- [ ] Keep checks on the raw statement. Use the existing price-times-quantity tolerance and the seven-day exception. In rolling mode, exclude proven rows from both format checks, import preparation and the DRY_RUN reconciliation report. Keep split refusal in prospective and full-history modes.
+- [x] Keep checks on the raw statement. Use the existing price-times-quantity tolerance and the seven-day exception. In rolling mode, exclude proven rows from both format checks, import preparation and the DRY_RUN reconciliation report. Keep split refusal in prospective and full-history modes.
   - Requirements and scenarios — Stock splits / Incomplete or ambiguous pair, Rounded split price, Start of the source window, Equal raw quantities, Dry-run report after a split. Selected-account refusal / Unsupported selected-account evidence.
   - Files — `ghostfolio_degiro_sync/accounting.py`, `ghostfolio_degiro_sync/degiro.py`, `ghostfolio_degiro_sync/sync.py`, `ghostfolio_degiro_sync/diagnostics.py`, `tests/test_stock_splits.py`.
   - Check — `.venv/bin/python -m pytest -q tests/test_rolling.py tests/test_stock_splits.py -k 'not test_stock_splits or unproved_split_pair or rounded_split_price or split_window_edge or equal_raw_quantities or dry_run_split_report'`

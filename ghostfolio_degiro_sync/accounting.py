@@ -1,12 +1,14 @@
 """Exact financial input validation."""
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from importlib.resources import files
 from math import isfinite
 from pathlib import Path
 from typing import Any, TypeGuard, cast
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -27,6 +29,7 @@ API_FORMAT_ERRORS = {
     "financial_schema": "DEGIRO import blocked: incompatible execution financial fields",
     "fx_schema": "DEGIRO import blocked: incompatible execution FX format",
     "unknown": "DEGIRO import blocked: unrecognized API history format",
+    "split": "Unproved DEGIRO stock split",
 }
 _EXECUTION_FIELDS = ("quantity", "price", "total", "totalInBaseCurrency", "fxRate",
                      "grossFxRate", "feeInBaseCurrency", "autoFxFeeInBaseCurrency",
@@ -77,7 +80,7 @@ def _execution_field_issues(row: dict[str, Any]) -> dict[str, diagnostics.Execut
     return issues
 
 
-def check_api_import_format(snapshot: object) -> None:
+def check_api_import_format(snapshot: object, *, exclude_splits: bool = False) -> None:
     """Recognize contract incompatibility, never infer an API version from age."""
     if not isinstance(snapshot, dict):
         raise RuntimeError(API_FORMAT_ERRORS["unknown"])
@@ -88,7 +91,7 @@ def check_api_import_format(snapshot: object) -> None:
     if any(row.get("type") in ("CASH_FUND_NAV_CHANGE", "CASH_FUND_TRANSACTION")
            for row in snapshot["cash_movements"]):
         raise RuntimeError(API_FORMAT_ERRORS["legacy_cash"])
-    rows = snapshot["transactions"]
+    rows = without_stock_splits(snapshot)["transactions"] if exclude_splits else snapshot["transactions"]
     # Keep the first rejection and the per-row financial-before-FX precedence.
     for row in rows:
         try:
@@ -104,6 +107,73 @@ def check_api_import_format(snapshot: object) -> None:
     raise diagnostics.execution_format_error(
         message, len(rows), ((row.keys(), _execution_field_issues(row)) for row in rows),
     )
+
+
+def without_stock_splits(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Prove and remove split rows without changing the source snapshot."""
+    groups: dict[tuple[str, str], list[int]] = {}
+    trades, cash = snapshot["transactions"], snapshot["cash_movements"]
+    cash_keys: dict[int, tuple[object, ...]] = {}
+    matched_cash: set[int] = set()
+    try:
+        for index, trade in enumerate(trades):
+            if trade.get("transactionTypeId") == 101 and "feeInBaseCurrency" not in trade:
+                product = identity_module.broker_identity(trade.get("productId"))
+                groups.setdefault((product, broker_instant(trade.get("date"))), []).append(index)
+        number = r"[0-9]+(?: [0-9]{3})*(?:[.,][0-9]+)?"
+        for index, row in enumerate(cash):
+            description = row.get("description")
+            if not isinstance(description, str) or not description.startswith("Ajustement fractionnement"):
+                continue
+            match = re.fullmatch(rf"Ajustement fractionnement: ({number}) .+ @ ({number}) ([A-Z]{{3}}) [(]([A-Z0-9]{{12}})[)]", description)
+            if not match or row.get("type") != "TRANSACTION" or row.get("orderId") not in (None, ""):
+                raise ValueError
+            broker_instant(row.get("date"))
+            units, cash_price = (financial_decimal(value.replace(" ", "").replace(",", ".")) for value in match.groups()[:2])
+            if row.get("currency") != match[3]:
+                raise ValueError
+            cash_keys[index] = (units, cash_price, match[3], match[4], financial_decimal(row.get("change")))
+        for (product, instant), indices in groups.items():
+            metadata = snapshot["products"][product]
+            isin, currency = metadata["isin"], metadata["currency"]
+            if len(indices) != 2 or not valid_isin(isin) or {trades[i].get("buysell") for i in indices} != {"B", "S"}:
+                raise ValueError
+            quantities, totals, base_totals = [], [], []
+            matches = []
+            for index in indices:
+                trade = trades[index]
+                quantity, price, total, base = (
+                    Fraction(financial_decimal(trade.get(field)))
+                    for field in ("quantity", "price", "total", "totalInBaseCurrency"))
+                sign = 1 if trade["buysell"] == "B" else -1
+                if (quantity * sign <= 0 or price <= 0 or total * sign >= 0 or base * sign >= 0
+                        or abs(total + quantity * price) > Fraction(CURRENCY_QUANTA[currency])
+                        or any(financial_decimal(trade.get(field)) != 0
+                               for field in ("autoFxFeeInBaseCurrency", "totalFeesInBaseCurrency"))):
+                    raise ValueError
+                quantities.append(abs(quantity))
+                totals.append(total)
+                base_totals.append(base)
+                matching = [i for i, key in cash_keys.items() if key == (abs(quantity), price, currency, isin, total)]
+                if len(matching) > 1:
+                    raise ValueError
+                matches.extend(matching)
+            if quantities[0] == quantities[1] or sum(totals) != 0 or sum(base_totals) != 0:
+                raise ValueError
+            if not matches:
+                day = datetime.fromisoformat(instant).astimezone(ZoneInfo("Europe/Zurich")).date()
+                if not 0 <= (day - date.fromisoformat(snapshot["from_date"])).days < 7:
+                    raise ValueError
+            elif len(matches) != 2 or matched_cash.intersection(matches):
+                raise ValueError
+            matched_cash.update(matches)
+        if matched_cash != cash_keys.keys():
+            raise ValueError
+    except (KeyError, TypeError, ValueError, RuntimeError):
+        raise RuntimeError(API_FORMAT_ERRORS["split"]) from None
+    removed = {index for indices in groups.values() for index in indices}
+    return {**snapshot, "transactions": [row for i, row in enumerate(trades) if i not in removed],
+            "cash_movements": [row for i, row in enumerate(cash) if i not in matched_cash]}
 
 
 def named_values(rows: Any) -> dict[str, Any]:
