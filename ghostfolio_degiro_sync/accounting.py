@@ -120,18 +120,17 @@ def without_stock_splits(snapshot: dict[str, Any]) -> dict[str, Any]:
             if trade.get("transactionTypeId") == 101 and "feeInBaseCurrency" not in trade:
                 product = identity_module.broker_identity(trade.get("productId"))
                 groups.setdefault((product, broker_instant(trade.get("date"))), []).append(index)
-        number = r"[0-9]+(?: [0-9]{3})*(?:[.,][0-9]+)?"
+        number = r"[0-9]+(?:\u202f[0-9]{3})*(?:[.,][0-9]+)?"
         for index, row in enumerate(cash):
             description = row.get("description")
             if not isinstance(description, str) or not description.startswith("Ajustement fractionnement"):
                 continue
             match = re.fullmatch(rf"Ajustement fractionnement: ({number}) .+ @ ({number}) ([A-Z]{{3}}) [(]([A-Z0-9]{{12}})[)]", description)
-            if not match or row.get("type") != "TRANSACTION" or row.get("orderId") not in (None, ""):
+            if (not match or row.get("type") != "TRANSACTION" or row.get("orderId") not in (None, "")
+                    or row.get("currency") != match[3]):
                 raise ValueError
             broker_instant(row.get("date"))
-            units, cash_price = (financial_decimal(value.replace(" ", "").replace(",", ".")) for value in match.groups()[:2])
-            if row.get("currency") != match[3]:
-                raise ValueError
+            units, cash_price = (financial_decimal(value.replace("\u202f", "").replace(",", ".")) for value in match.groups()[:2])
             cash_keys[index] = (units, cash_price, match[3], match[4], financial_decimal(row.get("change")))
         for (product, instant), indices in groups.items():
             metadata = snapshot["products"][product]
@@ -319,7 +318,27 @@ def trade_signature(activity: dict[str, Any]) -> tuple[Any, ...]:
         raise RuntimeError("Invalid existing Ghostfolio trade") from None
 
 
-def reconcile_trade_holdings(activities: Any, existing: Any, quantities: Any) -> list[dict[str, Any]]:
+type StockSplits = dict[str, list[tuple[date, Fraction]]]
+
+
+def add_adjusted_quantity(balance: Decimal | Fraction | int, activity: dict[str, Any],
+                          splits: StockSplits | None = None) -> Decimal | Fraction:
+    quantity = financial_decimal(activity["quantity"])
+    if activity["type"] == "SELL":
+        quantity = quantity.copy_negate()
+    if splits is None and not isinstance(balance, Fraction):
+        return balance + quantity
+    adjusted = Fraction(quantity)
+    if splits and (entries := splits.get(activity["symbol"])):
+        day = datetime.fromisoformat(broker_instant(activity["date"])).date()
+        for effective, ratio in entries:
+            if day < effective:
+                adjusted *= ratio
+    return Fraction(balance) + adjusted
+
+
+def reconcile_trade_holdings(activities: Any, existing: Any, quantities: Any, *,
+                            splits: StockSplits | None = None) -> list[dict[str, Any]]:
     """Pure account/symbol guard; manual overlap needs explicit reconciliation.
 
     Existing contains active target activities; quantities is the active holding
@@ -340,7 +359,7 @@ def reconcile_trade_holdings(activities: Any, existing: Any, quantities: Any) ->
             identities[key] = signature
         elif activity.get("type") in ("BUY", "SELL"):
             manual.append(activity)
-    balances = {key: financial_decimal(value) for key, value in quantities.items()}
+    balances = {key: value if isinstance(value, Fraction) else financial_decimal(value) for key, value in quantities.items()}
     pending: list[dict[str, Any]] = []
     seen: dict[tuple[Any, Any], Any] = {}
     for activity in sorted(activities, key=lambda item: (broker_instant(item["date"]), item["comment"])):
@@ -365,9 +384,7 @@ def reconcile_trade_holdings(activities: Any, existing: Any, quantities: Any) ->
             if gap <= 2:
                 raise RuntimeError("Manual Ghostfolio trade requires explicit reconciliation")
         holding_key = (activity["accountId"], activity["symbol"])
-        quantity = financial_decimal(activity["quantity"])
-        balances[holding_key] = balances.get(holding_key, Decimal(0)) + (
-            quantity if activity["type"] == "BUY" else -quantity)
+        balances[holding_key] = add_adjusted_quantity(balances.get(holding_key, 0), activity, splits)
         if balances[holding_key] < 0:
             raise RuntimeError("DEGIRO trades would create a negative target holding")
         pending.append(activity)

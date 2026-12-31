@@ -5,6 +5,7 @@ import io
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -17,26 +18,29 @@ from ghostfolio_degiro_sync import diagnostics as diagnostics_module
 from ghostfolio_degiro_sync import ghostfolio as ghostfolio_module
 from ghostfolio_degiro_sync import identity as identity_module
 from ghostfolio_degiro_sync import journal as journal_module
+from ghostfolio_degiro_sync.accounting import StockSplits
 from ghostfolio_degiro_sync.models import AccountSelection, SelectionResult
 
 
 def synchronize_account(config: Any, snapshot: Any, target_account: Any, existing_body: Any, mapping: Any,
-                        quote_currencies: Any, import_activities: Any, update_balance: Any, now: Any=None) -> Any:
+                        quote_currencies: Any, import_activities: Any, update_balance: Any, now: Any=None, *,
+                        splits: StockSplits | None = None) -> Any:
     """Serialize live account work and preserve intent before every write."""
     if config.get("dry_run", True) is not False and config.get("sync_mode") not in ("prospective", "rolling"):
         return synchronize_locked(config, snapshot, target_account, existing_body, mapping,
             quote_currencies, import_activities, update_balance, now=now)
     with journal_module.account_journal(config) as journal:
         if config.get("sync_mode") == "rolling":
-            journal_module.recover_confirmed_import(journal, config, existing_body)
+            journal_module.recover_confirmed_import(journal, config, existing_body, splits=splits)
         elif journal["document"]["pending"] is not None:
             raise RuntimeError("Unresolved durable write intent blocks account writes")
         return synchronize_locked(config, snapshot, target_account, existing_body, mapping,
-            quote_currencies, import_activities, update_balance, now=now, journal=journal)
+            quote_currencies, import_activities, update_balance, now=now, journal=journal, splits=splits)
 
 
 def select_account_activities(config: Any, snapshot: Any, target_account: Any, existing_body: Any, mapping: Any,
-                        quote_currencies: Any, *, now: datetime, journal: Any=None, prospective_evidence: Any=None) -> AccountSelection:
+                        quote_currencies: Any, *, now: datetime, journal: Any=None, prospective_evidence: Any=None,
+                        splits: StockSplits | None = None) -> AccountSelection:
     """Pure whole-account selection over supplied evidence and a fixed clock."""
     if now.tzinfo is None:
         raise RuntimeError("Selection requires an aware clock")
@@ -55,6 +59,7 @@ def select_account_activities(config: Any, snapshot: Any, target_account: Any, e
         raise RuntimeError("Ghostfolio target account excluded or redacted")
     prospective = config.get("sync_mode", "full_history") == "prospective"
     rolling = config.get("sync_mode") == "rolling"
+    source_trades = snapshot["transactions"] if rolling else ()
     profiles = dict(journal["document"].get("profiles", {})) if journal is not None else {}
     context: Any = None
     if prospective:
@@ -63,7 +68,7 @@ def select_account_activities(config: Any, snapshot: Any, target_account: Any, e
             evidence=prospective_evidence, now=now, profiles=profiles)
     else:
         existing, quantities = ghostfolio_module.index_existing_activities(existing_body, target_account, now=now,
-            allow_unverified_currency=rolling)
+            allow_unverified_currency=rolling, splits=splits if rolling else None)
     if rolling:
         snapshot = rolling_snapshot(snapshot, journal)
     balance = accounting_module.current_cash_balance(snapshot, target_account, source, now)
@@ -90,14 +95,18 @@ def select_account_activities(config: Any, snapshot: Any, target_account: Any, e
         raise RuntimeError("Recorded MANUAL activity would be imported again")
     trades = [activity for activity in pending if activity["type"] in ("BUY", "SELL")]
     accounting_module.reconcile_trade_holdings(trades, [row for row in existing if str(row.get("comment") or "").startswith("DEGIRO#")]
-                             if rolling else existing, quantities)
+                             if rolling else existing, quantities, splits=splits if rolling else None)
     if rolling:
         expected = dict(quantities)
         for activity in trades:
             key = (target_account["id"], activity["symbol"])
-            expected[key] = expected.get(key, Decimal(0)) + accounting_module.financial_decimal(activity["quantity"]) * (
-                1 if activity["type"] == "BUY" else -1)
-        if nonzero_holdings(expected) != broker_stock_holdings(snapshot, target_account, mapping, quote_currencies):
+            expected[key] = accounting_module.add_adjusted_quantity(expected.get(key, 0), activity, splits)
+        broker = broker_stock_holdings(snapshot, target_account, mapping, quote_currencies, exact=True)
+        mismatched = {key[1] for key in expected.keys() | broker.keys() if expected.get(key, 0) != broker.get(key, 0)}
+        if mismatched:
+            if any(mapping.get(snapshot["products"][identity_module.broker_identity(row["productId"])]["isin"]) in mismatched
+                   for row in source_trades if "feeInBaseCurrency" not in row):
+                raise RuntimeError("Register the stock split or correct its ratio on the Ghostfolio asset profile, then run again")
             raise RuntimeError("Rolling broker holdings do not reconcile")
         known = {identity_module.parse_identity(a["comment"], a["type"]): ghostfolio_module.ownership_signature(a) for a in activities}
         start = date.fromisoformat(snapshot["from_date"])
@@ -137,18 +146,19 @@ def verify_historical_currency_relevance(rows: Any, target: Any, snapshot: Any) 
 
 def synchronize_locked(config: Any, snapshot: Any, target_account: Any, existing_body: Any, mapping: Any,
                         quote_currencies: Any, import_activities: Any, update_balance: Any,
-                        now: datetime | None=None, journal: Any=None) -> Any:
+                        now: datetime | None=None, journal: Any=None, *, splits: StockSplits | None = None) -> Any:
     """Dispatch selected proposals; record holdings only after accepted evidence."""
     now = datetime.now(UTC) if now is None else now
     evidence = (journal_module.load_prospective_evidence(config["cutover_manifest"], config["cutover_sha256"])
         if config.get("sync_mode") == "prospective" else None)
     diagnostic_snapshot = snapshot
     plan = select_account_activities(config, snapshot, target_account, existing_body, mapping,
-        quote_currencies, now=now, journal=journal, prospective_evidence=evidence)
+        quote_currencies, now=now, journal=journal, prospective_evidence=evidence, splits=splits)
     pending = [dict(row) for row in plan.selection.proposals]
     quantities = {(account, symbol): value for account, symbol, value in plan.selection.holdings}
     snapshot, balance, context = plan.snapshot, plan.cash, plan.context
     prospective, rolling = plan.prospective, plan.rolling
+    splits = splits if rolling else None
     dry_run, source = config.get("dry_run", True), config["source_account"]
     if dry_run:
         diagnostics_module.emit_window_evidence(diagnostic_snapshot)
@@ -180,7 +190,7 @@ def synchronize_locked(config: Any, snapshot: Any, target_account: Any, existing
         if not batch:
             continue
         if sells:
-            accounting_module.reconcile_trade_holdings(batch, [], quantities)
+            accounting_module.reconcile_trade_holdings(batch, [], quantities, splits=splits)
         try:
             intent = journal_module.begin_intent(journal, "import", {a["comment"]: a for a in batch})
             created, ok = import_activities(batch)
@@ -189,7 +199,7 @@ def synchronize_locked(config: Any, snapshot: Any, target_account: Any, existing
             created, profiles = ghostfolio_module.prove_accepted_subset(batch, created)
             if journal is not None:
                 journal_module.record_confirmed_import(journal, intent, created, profiles)
-            quantities = ghostfolio_module.record_accepted_activities(created, quantities)
+            quantities = ghostfolio_module.record_accepted_activities(created, quantities, splits=splits)
             accepted.extend(created)
             if ok is not True or len(created) != len(batch):
                 raise RuntimeError("Incomplete accepted account import evidence")
@@ -219,9 +229,10 @@ def synchronize_locked(config: Any, snapshot: Any, target_account: Any, existing
             "basis_status": context["basis_status"] if context else None}
 
 
-def broker_stock_holdings(snapshot: Any, target_account: Any, mapping: Any, quote_currencies: Any) -> Any:
+def broker_stock_holdings(snapshot: Any, target_account: Any, mapping: Any, quote_currencies: Any, *,
+                          exact: bool = False) -> dict[tuple[str, str], Decimal | Fraction]:
     """Decode every held security; missing metadata, units or instruments block."""
-    quantities: dict[tuple[str, str], Decimal] = {}
+    quantities: dict[tuple[str, str], Decimal | Fraction] = {}
     identities: set[object] = set()
     for row in accounting_module.cash_wrapper_rows(snapshot["update"], "portfolio"):
         fields = accounting_module.named_values(row["value"])
@@ -246,7 +257,8 @@ def broker_stock_holdings(snapshot: Any, target_account: Any, mapping: Any, quot
             raise RuntimeError("Unverified prospective holding mapping")
         currencies.quote_factor(product.get("currency"), quote_currencies.get(symbol))
         key = (target_account["id"], symbol)
-        quantities[key] = quantities.get(key, Decimal(0)) + size
+        previous = quantities.get(key, Decimal(0))
+        quantities[key] = Fraction(previous) + Fraction(size) if exact or isinstance(previous, Fraction) else previous + size
     return {key: value for key, value in quantities.items() if value != 0}
 
 
@@ -593,8 +605,18 @@ def run_sync_locked(config: Any, mapping: Any, quotes: Any, from_date: Any, to_d
                 except UnicodeError:
                     pass
         with diagnostics_module.diagnostic_boundary("sync", "reconciliation"):
+            splits = None
             if config.get("sync_mode") == "rolling":
-                journal_module.recover_confirmed_import(journal, config, existing)
+                _, raw = ghostfolio_module.index_existing_activities(existing, expected_target,
+                    allow_unverified_currency=True, splits={}, check_negative=False)
+                broker = broker_stock_holdings(snapshot, expected_target, mapping, quotes, exact=True)
+                normal = accounting_module.normalize_trades(accounting_module.without_stock_splits(snapshot),
+                    expected_target["id"], mapping, quotes)
+                differences = {key[1] for key in raw.keys() | broker.keys() if raw.get(key, 0) != broker.get(key, 0)}
+                splits = {symbol: ghostfolio_module.read_stock_splits(session, config["ghost_host"], symbol)
+                          for symbol in sorted(differences | {row["symbol"] for row in normal})}
+                journal_module.recover_confirmed_import(journal, config, existing, splits=splits)
             return synchronize_locked(config, snapshot, target, existing, mapping, quotes,
                 lambda activities: core.ghost_import_activities(config, activities),
-                lambda account, balance: core.ghost_update_cash_balance(config, account, balance, snapshot["account_info"]["baseCurrency"]), journal=journal)
+                lambda account, balance: core.ghost_update_cash_balance(config, account, balance, snapshot["account_info"]["baseCurrency"]),
+                journal=journal, splits=splits)

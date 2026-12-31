@@ -25,7 +25,7 @@ The requirements and scenarios below are in `specs/degiro-synchronization/spec.m
 
 ## 4. Check holdings with registered splits
 
-- [ ] Read the approved profile routes for raw mismatches or normal executions. Treat a valid profile without `splits` as no splits. Refuse a present but malformed value. Apply exact ratios to holdings and all negative holding controls. Use the fixed instruction when a proven pair still leaves a mismatch. Verify post-split sales, including equal raw quantities, and a later read without source split rows.
+- [x] Read the approved profile routes for raw mismatches or normal executions. Treat a valid profile without `splits` as no splits. Refuse a present but malformed value. Apply exact ratios to holdings and all negative holding controls. Use the fixed instruction when a proven pair still leaves a mismatch. Verify post-split sales, including equal raw quantities, and a later read without source split rows.
   - Requirements and scenarios — Rolling mode / Rolling coverage and holdings. Stock splits / Registered forward split, Missing split registration, Wrong split ratio, Pair older than the window, Sale after a split, Reverse ratio, Profile fallback.
   - Files — `ghostfolio_degiro_sync/ghostfolio.py`, `ghostfolio_degiro_sync/accounting.py`, `ghostfolio_degiro_sync/sync.py`, `ghostfolio_degiro_sync/models.py`, `tests/test_stock_splits.py`.
   - Check — `.venv/bin/python -m pytest -q tests/test_stock_splits.py tests/test_rolling.py`

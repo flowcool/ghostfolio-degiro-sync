@@ -1,16 +1,21 @@
 """Stock split proof and rolling reconciliation with synthetic data."""
 from copy import deepcopy
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 import json
+from types import SimpleNamespace
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import pytest
 import requests
 
-from ghostfolio_degiro_sync import app
+import ghostfolio_core as core
+from ghostfolio_degiro_sync import app, degiro, ghostfolio, sync
 from test_degiro_read import broker_http, credentials, response
-from test_prospective import cash_statement, evidence, prospective_account, sync_account
-from test_rolling import rolling
+from test_degiro_sync import activity_row
+from test_prospective import MAPPING, QUOTES, cash_statement, evidence, prospective_account, sync_account
+from test_rolling import rolling, state
 
 
 @pytest.fixture
@@ -66,8 +71,6 @@ def test_unproved_split_pair(split_account, defect):
 
 @pytest.mark.parametrize("mode", ["full_history", "prospective"])
 def test_proven_pair_still_refused_outside_rolling(split_account, mode):
-    from ghostfolio_degiro_sync import sync
-
     config, snapshot, destination = split_account
     with pytest.raises(RuntimeError, match="incompatible execution financial fields"):
         sync.select_account_activities({**config, "sync_mode": mode}, snapshot,
@@ -136,12 +139,15 @@ def test_split_window_edge(split_account, day, cash_count, passes):
             sync_account(split_account)
 
 
-def test_equal_raw_quantities(split_account):
+def test_equal_raw_quantities(split_account, profile_sync):
     _, snapshot, destination = split_account
     before = deepcopy((snapshot, destination))
     result = sync_account(split_account)
     assert result["proposed"] == [] and result["rolling_verified"]
     assert (snapshot, destination) == before
+    run, _, reads = profile_sync
+    assert run()["proposed"] == []
+    assert reads == ["/api/v1/account/target-a", "/api/v1/activities"]
 
 
 @pytest.mark.parametrize("exact", [False, True])
@@ -163,3 +169,190 @@ def test_dry_run_split_report(split_account, rolling, exact):
     finding, = [row for row in result["reconciliation"] if (row["expected"] or {}).get("type") == "FEE"]
     assert finding["exact"] is exact
     assert result["accepted"] == []
+
+
+@pytest.fixture
+def profile_sync(monkeypatch, split_account):
+    config, snapshot, destination = split_account
+    reads = []
+    now = datetime.now(ZoneInfo("Europe/Zurich"))
+    shift = now.date() - datetime(2026, 1, 4).date()
+    start = now.date() - timedelta(days=89)
+    profiles = [{"date": (datetime(2026, 1, 2).date() + shift).isoformat(),
+                 "numerator": 2, "denominator": 1}]
+    monkeypatch.setattr(ghostfolio, "authenticate_ghostfolio", lambda *_: None)
+    monkeypatch.setattr(core, "ghost_import_activities", lambda *_: pytest.fail("Unexpected POST"))
+    monkeypatch.setattr(core, "ghost_update_cash_balance", lambda *_: pytest.fail("Unexpected PUT"))
+
+    def run(*, profile=None, cli=False):
+        source = deepcopy(snapshot)
+        source.update(from_date=start.isoformat(), to_date=now.date().isoformat(),
+                      fetched_at=now.isoformat(), fetch_started_at=(now - timedelta(seconds=1)).isoformat())
+        for collection in ("transactions", "cash_movements"):
+            for row in source[collection]:
+                for key in ("date", "valueDate"):
+                    if key in row:
+                        row[key] = (datetime.fromisoformat(row[key]) + shift).isoformat()
+        source["account_report_csv"] = cash_statement(source)
+        monkeypatch.setattr(degiro, "read_degiro", lambda *args, **kwargs: source)
+
+        def get(url):
+            path = urlsplit(url).path
+            reads.append(path)
+            if path == "/api/v1/account/target-a":
+                return response(destination["account"])
+            if path == "/api/v1/activities":
+                return response(destination["activities"])
+            assert path == "/api/v1/asset-profiles/YAHOO/TEST"
+            return response({"splits": profiles}) if profile is None else profile
+
+        @contextmanager
+        def transport(*_):
+            yield SimpleNamespace(get=get)
+
+        monkeypatch.setattr(ghostfolio, "ghost_transport", transport)
+        monkeypatch.setattr(sync.config_module, "load_sync_config", lambda: (config, MAPPING, QUOTES))
+        if cli:
+            return app.main(["--sync", "--from-date", start.isoformat(), "--to-date", now.date().isoformat()])
+        return sync.run_sync(start, now.date(), 90)
+
+    return run, profiles, reads
+
+
+def test_registered_forward_split(split_account, profile_sync):
+    _, _, destination = split_account
+    destination["activities"]["activities"][0]["quantity"] = 30
+    before = deepcopy(destination)
+    run, _, reads = profile_sync
+    assert run()["proposed"] == []
+    assert destination == before
+    assert reads == ["/api/v1/account/target-a", "/api/v1/activities", "/api/v1/asset-profiles/YAHOO/TEST"]
+
+
+REGISTER_SPLIT = "Register the stock split or correct its ratio on the Ghostfolio asset profile, then run again"
+
+
+@pytest.mark.parametrize("body,status", [({"splits": []}, 200), ({}, 200), (None, 404)])
+def test_missing_split_registration(split_account, profile_sync, caplog, body, status):
+    split_account[2]["activities"]["activities"][0]["quantity"] = 30
+    assert profile_sync[0](profile=response(body, status), cli=True) == 1
+    assert REGISTER_SPLIT in caplog.text
+
+
+def test_wrong_split_ratio(split_account, profile_sync):
+    split_account[2]["activities"]["activities"][0]["quantity"] = 30
+    run, profiles, _ = profile_sync
+    profiles[0]["numerator"] = 3
+    with pytest.raises(RuntimeError, match=REGISTER_SPLIT):
+        run()
+
+
+def test_pair_older_than_window(split_account, profile_sync):
+    _, snapshot, destination = split_account
+    snapshot["transactions"].clear()
+    snapshot["cash_movements"].clear()
+    destination["activities"]["activities"][0]["quantity"] = 30
+    run, profiles, _ = profile_sync
+    profiles[0]["date"] = (datetime.fromisoformat(profiles[0]["date"]) - timedelta(days=120)).date().isoformat()
+    assert run()["proposed"] == []
+    with pytest.raises(RuntimeError, match="Rolling broker holdings do not reconcile"):
+        run(profile=response({}))
+
+
+def add_sale(split_account, quantity):
+    _, snapshot, destination = split_account
+    destination["activities"]["activities"][0]["quantity"] = 48
+    snapshot["update"]["portfolio"]["value"][-1]["value"][-1]["value"] = 96 - quantity
+    sale = {**snapshot["transactions"][0], "id": 920, "transactionTypeId": 71,
+            "date": "2026-01-03T10:00:00+00:00", "quantity": -quantity, "price": 2,
+            "total": quantity * 2, "totalInBaseCurrency": quantity * 2, "feeInBaseCurrency": 0}
+    snapshot["transactions"].append(sale)
+    snapshot["cash_movements"].append({"id": 921, "type": "TRANSACTION", "productId": 20,
+        "date": sale["date"], "valueDate": sale["date"], "currency": "USD", "change": sale["total"],
+        "description": "Vente Lumen Orchard"})
+    return snapshot
+
+
+@pytest.mark.parametrize("quantity", [48, 72])
+def test_sale_after_split(split_account, profile_sync, monkeypatch, quantity):
+    add_sale(split_account, quantity)
+    run, _, reads = profile_sync
+    config, _, destination = split_account
+    config["dry_run"] = False
+
+    def importer(_, batch):
+        assert [row["quantity"] for row in batch] == [quantity]
+        destination["activities"]["activities"].append(activity_row(batch[0], "accepted-sale"))
+        destination["activities"]["count"] += 1
+        return batch, True
+
+    monkeypatch.setattr(core, "ghost_import_activities", importer)
+    monkeypatch.setattr(core, "ghost_update_cash_balance", lambda *_: True)
+    assert len(run()["accepted"]) == 1
+    assert reads[-1] == "/api/v1/asset-profiles/YAHOO/TEST"
+    assert run()["proposed"] == []
+
+
+def test_recover_interrupted_sale_after_split(split_account, profile_sync, monkeypatch):
+    add_sale(split_account, 72)
+    run, _, _ = profile_sync
+    config, _, destination = split_account
+    config["dry_run"] = False
+
+    def interrupted(_, batch):
+        destination["activities"]["activities"].append(activity_row(batch[0], "accepted-sale"))
+        destination["activities"]["count"] += 1
+        raise TimeoutError("Confirmation lost")
+
+    monkeypatch.setattr(core, "ghost_import_activities", interrupted)
+    with pytest.raises(RuntimeError, match="cash blocked"):
+        run()
+    assert state(config)["pending"]["kind"] == "import"
+    monkeypatch.setattr(core, "ghost_import_activities", lambda *_: pytest.fail("Repeated POST"))
+    monkeypatch.setattr(core, "ghost_update_cash_balance", lambda *_: True)
+    assert run()["accepted"] == []
+    assert state(config)["pending"] is None
+
+
+def test_reverse_split_ratio(split_account, profile_sync):
+    _, snapshot, destination = split_account
+    snapshot["transactions"].clear()
+    snapshot["cash_movements"].clear()
+    add_pair(snapshot, legs=[("S", -3, "12", 36), ("B", 1, "36", -36)])
+    destination["activities"]["activities"][0]["quantity"] = 180
+    run, profiles, _ = profile_sync
+    profiles[0].update(numerator=1, denominator=3)
+    assert run()["proposed"] == []
+
+
+@pytest.mark.parametrize("status,body,expected", [
+    (403, {}, []), (404, None, []), (200, {}, []), (500, None, None),
+    (200, {"splits": None}, None), (200, {"splits": [{}]}, None),
+    (200, {"splits": [{"date": "2026-07-12", "numerator": 1.5, "denominator": 1}]}, None),
+    (200, {"splits": [{"date": "2026-07-12", "numerator": True, "denominator": 1}]}, None),
+    (200, {"splits": [{"date": "2026-07-12", "numerator": 1, "denominator": 0}]}, None),
+    (200, {"splits": [{"date": "2026-02-31", "numerator": 1, "denominator": 2}]}, None),
+])
+def test_split_profile_transport(monkeypatch, status, body, expected):
+    host = "https://portfolio.example"
+    config = {"ghost_host": host, "ghost_token": "fixture-token", "dry_run": False}
+    paths = []
+
+    def send(_, request, **kwargs):
+        assert request.method == "GET" and not kwargs["allow_redirects"]
+        path = urlsplit(request.url).path
+        paths.append(path)
+        return response(body, status) if path.startswith("/api/v1/asset-profiles/") else response({"splits": []})
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    with ghostfolio.ghost_transport(config, {"id": "target-a"}) as session:
+        if expected is None:
+            with pytest.raises(RuntimeError, match="Ghostfolio.*split"):
+                ghostfolio.read_stock_splits(session, host, "TEST")
+        else:
+            assert ghostfolio.read_stock_splits(session, host, "TEST") == expected
+        for method, path in (("GET", "asset/OTHER/TEST"), ("GET", "asset/YAHOO/TEST/more"),
+                             ("POST", "asset-profiles/YAHOO/TEST"), ("DELETE", "asset/YAHOO/TEST")):
+            with pytest.raises(RuntimeError, match="approved sync boundary"):
+                session.request(method, f"{host}/api/v1/{path}")
+    assert paths == ["/api/v1/asset-profiles/YAHOO/TEST"] + (["/api/v1/asset/YAHOO/TEST"] if status == 403 else [])
