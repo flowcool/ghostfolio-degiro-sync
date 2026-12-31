@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 from contextlib import contextmanager
-from types import SimpleNamespace
+from types import FunctionType, SimpleNamespace
 
 import pytest
 import requests
@@ -19,6 +19,34 @@ from test_vault_credentials import vault, mock_cli, SECRETS
 
 
 SECRET = "PRIVATE_PASSWORD_TOKEN_https://private.example/financial-record"
+
+
+def test_sync_failure_message(monkeypatch, caplog):
+    def literal(*args):
+        raise RuntimeError("Fixed package failure")
+
+    def dynamic(*args):
+        raise RuntimeError("Request for " + args[0]["ghost_host"])
+
+    def other_exception(*args):
+        raise ValueError("Fixed package value error")
+
+    config = {"ghost_host": SECRET}
+    monkeypatch.setattr(adapter.config_module, "load_sync_config", lambda: (config, {}, {}))
+    for function, module_globals, visible in (
+        (literal, vars(adapter), True),
+        (dynamic, vars(adapter), False),
+        (literal, globals(), False),
+        (other_exception, vars(adapter), False),
+    ):
+        caplog.clear()
+        monkeypatch.setattr(adapter.sync_module, "run_sync", FunctionType(function.__code__, module_globals))
+        assert adapter.main(["--sync"]) == 1
+        assert ("Fixed package failure" in caplog.text) is visible
+        assert ("DEGIRO sync failed: Fixed package failure" in caplog.text) is visible
+        assert ("unknown, incomplete or uncertain" in caplog.text) is not visible
+        assert "Fixed package value error" not in caplog.text
+        assert SECRET not in caplog.text
 
 
 def assert_private(caplog, capsys):

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -26,7 +27,7 @@ class SelectionResult:
     proposals: tuple[Mapping[str, object], ...]
     rejected: tuple[str, ...]
     deferred: tuple[str, ...]
-    holdings: tuple[tuple[str, str, Decimal], ...]
+    holdings: tuple[tuple[str, str, Decimal | Fraction], ...]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

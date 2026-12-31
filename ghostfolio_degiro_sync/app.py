@@ -245,8 +245,14 @@ def _main(argv: Any=None, failures: Any=None) -> Any:
             failures.append(error)
         if args.sync:
             message = str(error)
+            trace = error.__traceback__
+            while trace is not None and trace.tb_next is not None:
+                trace = trace.tb_next
+            frame = trace.tb_frame if trace is not None else None
+            static = (isinstance(error, RuntimeError) and frame is not None and message in frame.f_code.co_consts
+                      and frame.f_globals.get("__name__", "").partition(".")[0] == __package__)
             diagnostics_module.log_failure(message if message in accounting_module.API_FORMAT_ERRORS.values() or message in PROSPECTIVE_FAILURES
-                        or message in ROLLING_FAILURES else
+                        or message in ROLLING_FAILURES else f"DEGIRO sync failed: {message}" if static else
                         "DEGIRO sync failed; unknown, incomplete or uncertain account state blocks writes", error)
             return 1
         messages = {f"DEGIRO read failed at {stage}; no financial writes attempted" for stage in diagnostics_module.BROKER_READ_STAGES}

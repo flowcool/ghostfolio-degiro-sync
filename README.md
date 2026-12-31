@@ -40,6 +40,7 @@ the image. Compose continues to select the command and schedule automatically.
 - Cash-statement relationships are characterized for **French (`fr`) statements**; other statement languages are not verified.
 - Normal Compose operation reads a **rolling 90-day window** through the Europe/Zurich date. It reconstructs neither complete history nor historical cost basis.
 - Existing activities are never automatically corrected or deleted. Unknown or ambiguous relevant evidence blocks synchronization.
+- Rolling sync skips proven DEGIRO split rows and checks share quantities against splits registered in Ghostfolio. If the run reports a split mismatch, register the split or correct its ratio on the Ghostfolio asset profile, then run again. If the security has no Ghostfolio asset profile, create it before you register the split.
 
 **Unofficial API:** this project is not affiliated with DEGIRO. Its reverse-engineered API can change without notice. Automated access may conflict with DEGIRO's terms of use and carries an account-blocking risk. Assess that risk before using the connector.
 

@@ -359,5 +359,5 @@ def read_degiro(from_date: date, to_date: date, window_days: int=90, report_loca
         raise failure from None
     data["fetched_at"] = datetime.now(UTC).isoformat()
     with diagnostic_boundary("broker", "api_format"):
-        check_api_import_format(data)
+        check_api_import_format(data, exclude_splits=True)
     return data

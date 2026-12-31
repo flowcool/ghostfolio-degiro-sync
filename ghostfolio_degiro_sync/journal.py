@@ -150,10 +150,11 @@ def selected_import_intent(journal: Journal, expected_intent_id: Any) -> Any:
     return pending
 
 
-def verify_import_intent(journal: Journal, config: Any, existing_body: Any, expected_intent_id: Any) -> Any:
+def verify_import_intent(journal: Journal, config: Any, existing_body: Any, expected_intent_id: Any, *,
+                         splits: accounting_module.StockSplits | None = None) -> Any:
     pending = selected_import_intent(journal, expected_intent_id)
     target = {"id": config["target_account"]}
-    rows, _ = ghostfolio_module.existing_activity_context(existing_body, target, allow_unverified_currency=True)
+    rows, _ = ghostfolio_module.existing_activity_context(existing_body, target, allow_unverified_currency=True, splits=splits)
     candidates = list(pending["payload"].values())
     if any(not isinstance(row, dict) or row.get("comment") != identity
             for identity, row in pending["payload"].items()):
@@ -320,7 +321,8 @@ def load_prospective_evidence(path: Any, expected_digest: Any) -> Any:
         raise RuntimeError("Malformed prospective evidence") from None
 
 
-def recover_confirmed_import(journal: Journal, config: Any, existing_body: Any) -> Any:
+def recover_confirmed_import(journal: Journal, config: Any, existing_body: Any, *,
+                             splits: accounting_module.StockSplits | None = None) -> Any:
     """Never infer non-delivery: clear only complete exact positive readback."""
     if type(config.get("dry_run", True)) is not bool:
         raise RuntimeError("Invalid DRY_RUN flag")
@@ -329,7 +331,7 @@ def recover_confirmed_import(journal: Journal, config: Any, existing_body: Any) 
         return
     if pending.get("kind") != "import":
         raise RuntimeError("Unresolved durable write intent blocks account writes")
-    verify_import_intent(journal, config, existing_body, pending["id"])
+    verify_import_intent(journal, config, existing_body, pending["id"], splits=splits)
     if not config.get("dry_run", True):
         confirm_intent(journal, pending["id"])
         config.get("_uncertain_import_accounts", set()).discard(config["target_account"])

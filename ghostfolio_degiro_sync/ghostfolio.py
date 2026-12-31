@@ -7,10 +7,11 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from fractions import Fraction
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import requests
 
@@ -20,6 +21,7 @@ from ghostfolio_degiro_sync import config as config_module
 from ghostfolio_degiro_sync import currencies
 from ghostfolio_degiro_sync import diagnostics as diagnostics_module
 from ghostfolio_degiro_sync import identity as identity_module
+from ghostfolio_degiro_sync.accounting import StockSplits
 
 log=logging.getLogger(__name__)
 
@@ -97,12 +99,14 @@ def ghost_transport(config: Any, target_account: Any) -> Iterator[Any]:
 
     def send(request: Any, **kwargs: Any) -> Any:
         parts = urlsplit(request.url)
-        origin = f"{parts.scheme}://{parts.netloc}"
+        prefix, _, symbol = parts.path.rpartition("/")
         allowed = (request.method == "GET" and parts.path in
                    ("/api/v1/account", "/api/v1/activities", account_path)) or (
+                   request.method == "GET" and prefix in ("/api/v1/asset-profiles/YAHOO", "/api/v1/asset/YAHOO")
+                   and re.fullmatch(r"(?!\.{1,2}$)[^/\\?#%\x00-\x20\x7f]+", unquote(symbol))) or (
                    not dry_run and request.method == "POST" and parts.path == "/api/v1/import") or (
                    not dry_run and request.method == "PUT" and parts.path == account_path)
-        if origin != host or parts.query or parts.fragment or not allowed:
+        if f"{parts.scheme}://{parts.netloc}" != host or parts.query or parts.fragment or not allowed:
             raise RuntimeError("Ghostfolio request outside the approved sync boundary")
         read_timeout = (120 if request.method == "GET" and parts.path in ("/api/v1/account", account_path)
                         else 30 if request.method == "PUT" else 60)
@@ -171,8 +175,32 @@ def effective_activity_currency(row: dict[str, Any]) -> dict[str, Any]:
     return {**row, "currency": evidence["effective"]}
 
 
+def read_stock_splits(session: Any, host: str, symbol: str) -> list[tuple[date, Fraction]]:
+    path = "/YAHOO/" + quote(symbol, safe="")
+    try:
+        response = session.get(host + "/api/v1/asset-profiles" + path)
+        if response.status_code == 403:
+            response = session.get(host + "/api/v1/asset" + path)
+        if response.status_code == 404:
+            return []
+        body = response.json() if 200 <= response.status_code < 300 else None
+        if not isinstance(body, dict) or not isinstance(entries := body.get("splits", []), list):
+            raise ValueError
+        splits = []
+        for entry in entries:
+            numerator, denominator = entry["numerator"], entry["denominator"]
+            if type(numerator) is not int or type(denominator) is not int or min(numerator, denominator) <= 0:
+                raise ValueError
+            datetime.fromisoformat(entry["date"])
+            splits.append((date.fromisoformat(entry["date"][:10]), Fraction(numerator, denominator)))
+        return splits
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        raise RuntimeError("Ghostfolio stock splits unavailable or invalid") from None
+
+
 def index_existing_activities(body: Any, target_account: Any, *, now: datetime | None=None,
-                              allow_unverified_currency: bool=False) -> tuple[list[dict[str, Any]], dict[tuple[str, str], Decimal]]:
+                              allow_unverified_currency: bool=False, splits: StockSplits | None = None,
+                              check_negative: bool = True) -> tuple[list[dict[str, Any]], dict[tuple[str, str], Decimal | Fraction]]:
     """Complete unredacted list; never discard ownership or inactive target rows."""
     if not isinstance(body, dict) or not isinstance(body.get("activities"), list):
         raise RuntimeError("Invalid Ghostfolio activity list")
@@ -183,7 +211,7 @@ def index_existing_activities(body: Any, target_account: Any, *, now: datetime |
     global_ownership_index(rows)
     identities = set()
     result = []
-    balances: dict[tuple[str, str], Decimal] = {}
+    balances: dict[tuple[str, str], Decimal | Fraction] = {}
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
             raise RuntimeError("Invalid Ghostfolio created activity identity")
@@ -241,11 +269,10 @@ def index_existing_activities(body: Any, target_account: Any, *, now: datetime |
         if row.get("type") in ("BUY", "SELL"):
             if profile["dataSource"] != "YAHOO":
                 raise RuntimeError("Unverified target holding data source")
-            quantity = accounting_module.financial_decimal(row["quantity"])
             key = (row["accountId"], profile["symbol"])
-            balances[key] = balances.get(key, Decimal(0)) + (quantity if row["type"] == "BUY" else -quantity)
+            balances[key] = accounting_module.add_adjusted_quantity(balances.get(key, 0), normalized, splits)
         result.append(normalized)
-    if any(quantity < 0 for quantity in balances.values()):
+    if check_negative and any(quantity < 0 for quantity in balances.values()):
         raise RuntimeError("Negative existing target holding blocks synchronization")
     return result, balances
 
@@ -404,14 +431,14 @@ def activity_date_is_current(activity: dict[str, Any], now: datetime) -> bool:
 
 
 def record_accepted_activities(accepted: list[dict[str, Any]],
-        holdings: dict[tuple[str, str], Decimal]) -> dict[tuple[str, str], Decimal]:
+        holdings: dict[tuple[str, str], Decimal | Fraction], *,
+        splits: StockSplits | None = None) -> dict[tuple[str, str], Decimal | Fraction]:
     """Project only proven accepted rows; leave the proposal state untouched."""
     result = dict(holdings)
     for activity in accepted:
         if activity["type"] in ("BUY", "SELL"):
             key = (activity["accountId"], activity["symbol"])
-            result[key] = result.get(key, Decimal(0)) + accounting_module.financial_decimal(activity["quantity"]) * (
-                1 if activity["type"] == "BUY" else -1)
+            result[key] = accounting_module.add_adjusted_quantity(result.get(key, 0), activity, splits)
     return result
 
 

@@ -249,7 +249,7 @@ def exact_json(raw: object) -> Any:
 
 
 def exact_source_activities(snapshot: dict[str, Any], target: str, mapping: dict[str, str],
-        quotes: dict[str, str]) -> list[dict[str, Any]] | None:
+        quotes: dict[str, str], *, exclude_splits: bool = False) -> list[dict[str, Any]] | None:
     """Use original wire decimals, never reconstruct precision from floats."""
     from ghostfolio_degiro_sync import accounting, currencies, identity
     wires = snapshot.get('_diagnostic_wire')
@@ -273,6 +273,8 @@ def exact_source_activities(snapshot: dict[str, Any], target: str, mapping: dict
                 exact['products'].update(body['data'])
         if found != {'transactions', 'cash_movements'}:
             return None
+        if exclude_splits:
+            exact = accounting.without_stock_splits(exact)
         # Normalize with the existing accounting gates, then restore exact fields
         # from the proven original source rows rather than their float payload.
         activities = accounting.normalize_trades(exact, target, mapping, quotes)
@@ -311,10 +313,11 @@ def exact_source_activities(snapshot: dict[str, Any], target: str, mapping: dict
 
 
 def snapshot_reconciliation(snapshot: dict[str, Any], existing: dict[str, Any],
-        target: str, mapping: dict[str, str], quotes: dict[str, str]) -> list[dict[str, Any]]:
+        target: str, mapping: dict[str, str], quotes: dict[str, str], *,
+        exclude_splits: bool = False) -> list[dict[str, Any]]:
     """Observe the existing read phase; incomplete evidence stays unavailable."""
     from ghostfolio_degiro_sync import accounting, currencies, ghostfolio
-    expected = exact_source_activities(snapshot, target, mapping, quotes)
+    expected = exact_source_activities(snapshot, target, mapping, quotes, exclude_splits=exclude_splits)
     exact_body = exact_json(existing.get('_diagnostic_wire'))
     observed = []
     body = exact_body if isinstance(exact_body, dict) else existing

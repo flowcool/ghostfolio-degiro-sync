@@ -247,7 +247,11 @@ def test_actual_command_uses_rolling_today_and_private_read_only_plan(rolling, m
     reads = []
     def get(url):
         reads.append(url)
-        return response(destination['account'] if '/account/' in url else destination['activities'])
+        return response({
+            f"{config['ghost_host']}/api/v1/account/{config['target_account']}": destination['account'],
+            f"{config['ghost_host']}/api/v1/activities": destination['activities'],
+            f"{config['ghost_host']}/api/v1/asset-profiles/YAHOO/TEST": {"splits": []},
+        }[url])
     @contextmanager
     def transport(cfg, target):
         assert cfg['dry_run'] is True
@@ -258,7 +262,11 @@ def test_actual_command_uses_rolling_today_and_private_read_only_plan(rolling, m
     monkeypatch.setattr(core, 'ghost_update_cash_balance', lambda *a: pytest.fail('PUT'))
     assert adapter.main(['--sync']) == 0
     assert queried == [(snapshot['from_date'], snapshot['to_date'], {'report_locale': ('fr', 'fr'), 'holdings': True})]
-    assert len(reads) == 2 and state(config) is None
+    assert reads == [
+        f"{config['ghost_host']}/api/v1/account/{config['target_account']}",
+        f"{config['ghost_host']}/api/v1/activities",
+        f"{config['ghost_host']}/api/v1/asset-profiles/YAHOO/TEST",
+    ] and state(config) is None
     assert adapter.main(['--sync', '--from-date', today.isoformat()]) == 1
     assert len(queried) == 1
     assert auth_calls == ([(config['ghost_host'], 'synthetic-security-token')] if credential_mode == 'access' else [])
