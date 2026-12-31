@@ -230,10 +230,21 @@ Failures return exit code 1 and a stable `stage=... reason=...` diagnostic. Inva
 | `login` / `captcha_required` | DEGIRO requires a captcha; automated solving is unsupported. Resolve the broker challenge separately before retrying |
 | Broker read stages | Broker availability and response compatibility; a generic failure does not prove missing history |
 | `ghostfolio` | Reachable final origin, Docker network, credential and destination account |
-| `sync` | Statement/holdings reconciliation, rolling coverage and unresolved write intent |
+| `sync` | Statement/holdings reconciliation, rolling coverage and unresolved write intent. For a stock split, see [below](#register-a-stock-split) |
 | `output` | New writable private capture/proposal path |
 
 Keep DRY_RUN enabled while resolving failures. Details: [read-only captures](docs/read-only.md), [authentication](docs/ghostfolio-auth.md), [recovery](docs/recovery.md). [Report an issue](https://github.com/flowcool/ghostfolio-degiro-sync/issues) with image version, options, exit code and sanitized diagnostic; redact financial proposal lines and keep credentials and captures private.
+
+### Register a stock split
+
+The connector never writes splits. If the log shows `Register the stock split or correct its ratio on the Ghostfolio asset profile, then run again`, nothing was imported. Correct the split in Ghostfolio (steps checked with 3.111):
+
+1. Sign in as a Ghostfolio administrator and enable **Experimental Features** in your user settings. The **Splits** tab is hidden without it.
+2. Open **Admin Control → Market Data**, then the asset profile of the security, then **Splits**.
+3. Enter the first trading day at the new price, **Shares After** and **Shares Before** (a 2-for-1 split is `2 : 1`), then add the split.
+4. Run the connector again.
+
+A split applies to **every account and user** that holds this asset profile. Ghostfolio adjusts trades dated before the split and keeps the stored activities unchanged. Do not register a split if you already converted your past trades to the new share count: it would count twice. To undo it, delete the split in the same tab.
 
 ## Development and compatibility
 
