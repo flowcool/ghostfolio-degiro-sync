@@ -52,7 +52,7 @@ Paste this into a Portainer stack or save it as `compose.yaml`. Supply the varia
 # Existing Ghostfolio network; run once by default, CRON is opt-in.
 services:
   degiro-sync:
-    image: ${DEGIRO_IMAGE:-ghcr.io/flowcool/ghostfolio-degiro-sync:v0.7.6}
+    image: ${DEGIRO_IMAGE:-ghcr.io/flowcool/ghostfolio-degiro-sync:v0.7.7}
     restart: ${RESTART_POLICY:-no}
     user: "10001:10001"
     read_only: true
@@ -120,7 +120,7 @@ Start with `DRY_RUN=1` and an empty `CRON`. In Portainer, use absolute host path
 | `RESTART_POLICY` | Docker restart policy | `no` | With `CRON`, set `unless-stopped` to restart the scheduler after a crash or host reboot |
 | `APPRISE_URLS` | Failure alerts | Empty: disabled | Recommended for scheduled runs; JSON list, e.g. `'["ntfy://notification-host/topic"]'` |
 | `APPRISE_TIMEOUT` | Alert deadline | `10` seconds | Keep the default; allowed range 1–30 |
-| `DEGIRO_IMAGE` | Published image tag or digest | `ghcr.io/flowcool/ghostfolio-degiro-sync:v0.7.6` | Follow a reviewed release, pin an immutable digest for controlled upgrades, or explicitly choose `:latest` |
+| `DEGIRO_IMAGE` | Published image tag or digest | `ghcr.io/flowcool/ghostfolio-degiro-sync:v0.7.7` | Follow a reviewed release, pin an immutable digest for controlled upgrades, or explicitly choose `:latest` |
 
 **BREAKING:** a valid IANA `TZ` is required for financial writes. Missing or invalid `TZ` forces simulation and emits a fixed warning. Absent or blank `DRY_RUN` also simulates and emits `DRY_RUN not set: simulation, nothing written`. Values are trimmed and case-insensitive: `1`/`true`/`yes`/`on` simulate; `0`/`false`/`no`/`off` request writes. Any other value stops before broker or Ghostfolio access.
 
@@ -230,10 +230,21 @@ Failures return exit code 1 and a stable `stage=... reason=...` diagnostic. Inva
 | `login` / `captcha_required` | DEGIRO requires a captcha; automated solving is unsupported. Resolve the broker challenge separately before retrying |
 | Broker read stages | Broker availability and response compatibility; a generic failure does not prove missing history |
 | `ghostfolio` | Reachable final origin, Docker network, credential and destination account |
-| `sync` | Statement/holdings reconciliation, rolling coverage and unresolved write intent |
+| `sync` | Statement/holdings reconciliation, rolling coverage and unresolved write intent. For a stock split, see [below](#register-a-stock-split) |
 | `output` | New writable private capture/proposal path |
 
 Keep DRY_RUN enabled while resolving failures. Details: [read-only captures](docs/read-only.md), [authentication](docs/ghostfolio-auth.md), [recovery](docs/recovery.md). [Report an issue](https://github.com/flowcool/ghostfolio-degiro-sync/issues) with image version, options, exit code and sanitized diagnostic; redact financial proposal lines and keep credentials and captures private.
+
+### Register a stock split
+
+The connector never writes splits. If the log shows `Register the stock split or correct its ratio on the Ghostfolio asset profile, then run again`, nothing was imported. Correct the split in Ghostfolio (steps checked with 3.111):
+
+1. Sign in as a Ghostfolio administrator and enable **Experimental Features** in your user settings. The **Splits** tab is hidden without it.
+2. Open **Admin Control → Market Data**, then the asset profile of the security, then **Splits**.
+3. Enter the first trading day at the new price, **Shares After** and **Shares Before** (a 2-for-1 split is `2 : 1`), then add the split.
+4. Run the connector again.
+
+A split applies to **every account and user** that holds this asset profile. Ghostfolio adjusts trades dated before the split and keeps the stored activities unchanged. Do not register a split if you already converted your past trades to the new share count: it would count twice. To undo it, delete the split in the same tab.
 
 ## Development and compatibility
 
