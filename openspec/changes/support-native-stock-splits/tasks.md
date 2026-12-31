@@ -4,7 +4,7 @@ The requirements and scenarios below are in `specs/degiro-synchronization/spec.m
 
 ## 1. Restore the required brokerage field
 
-- [ ] Restore strict execution fee checks and the prior exact transaction comparisons. Keep the aggregate diagnostic for missing fields. Correct the source contract.
+- [x] Restore strict execution fee checks and the prior exact transaction comparisons. Keep the aggregate diagnostic for missing fields. Correct the source contract.
   - Requirement and scenarios — Supported accounting / Normal trade without a brokerage field, Supported events.
   - Files — `ghostfolio_degiro_sync/accounting.py`, `ghostfolio_degiro_sync/sync.py`, `docs/source-contract.md`, `tests/test_api_format.py`, `tests/test_degiro_fees.py`, `tests/test_degiro_sync.py`, `tests/test_degiro_trades.py`, `tests/test_prospective.py`.
   - Check — `.venv/bin/python -m pytest -q tests/test_api_format.py tests/test_degiro_fees.py tests/test_degiro_sync.py tests/test_degiro_trades.py tests/test_prospective.py`

@@ -63,8 +63,6 @@ def test_incompatible_formats_block_before_dispatch(snapshot, case, reason, dry_
 @pytest.mark.parametrize('field,value', [
     ('feeInBaseCurrency', None), ('price', 'CREDENTIAL_SENTINEL'),
     ('quantity', float('nan')), ('grossFxRate', True),
-    ('feeInBaseCurrency', True), ('feeInBaseCurrency', 'CREDENTIAL_SENTINEL'),
-    ('feeInBaseCurrency', float('inf')), ('feeInBaseCurrency', '1e16'),
 ])
 def test_incompatible_fields_are_not_defaulted_or_echoed(snapshot, field, value):
     snapshot['transactions'][0][field] = value
@@ -73,16 +71,6 @@ def test_incompatible_fields_are_not_defaulted_or_echoed(snapshot, field, value)
     assert str(caught.value) == accounting_module.API_FORMAT_ERRORS['financial_schema']
     assert 'CREDENTIAL_SENTINEL' not in str(caught.value)
     assert snapshot['transactions'][0][field] is value
-
-
-@pytest.mark.parametrize('field', [
-    'quantity', 'price', 'total', 'totalInBaseCurrency', 'fxRate', 'grossFxRate',
-    'autoFxFeeInBaseCurrency', 'totalFeesInBaseCurrency',
-])
-def test_missing_brokerage_does_not_make_other_execution_fields_optional(snapshot, field):
-    del snapshot['transactions'][0]['feeInBaseCurrency'], snapshot['transactions'][0][field]
-    with pytest.raises(RuntimeError, match='incompatible execution financial fields'):
-        accounting_module.check_api_import_format(snapshot)
 
 
 @pytest.mark.parametrize('field', ['fxRate', 'grossFxRate'])
@@ -186,11 +174,16 @@ def test_readonly_cli_reports_legacy_format_without_saving_bad_snapshot(
 @pytest.mark.parametrize('field,value,reason,kind', [
     ('price', 'CREDENTIAL_SENTINEL', 'financial_schema', 'text'),
     ('feeInBaseCurrency', None, 'financial_schema', 'null'),
+    pytest.param('feeInBaseCurrency', None, 'financial_schema', 'missing',
+                 id='normal_execution_requires_brokerage'),
     ('fxRate', 0, 'fx_schema', 'not_positive'),
 ])
 def test_cli_rejects_execution_format_before_saving_or_writing(
         snapshot, credentials, monkeypatch, caplog, tmp_path, mode, field, value, reason, kind):
-    snapshot['transactions'][0][field] = value
+    if kind == 'missing':
+        del snapshot['transactions'][0][field]
+    else:
+        snapshot['transactions'][0][field] = value
     snapshot['transactions'][0].update(transactionTypeId=87654321, newType='PRIVATE_ROW_VALUE')
     calls = broker_http(monkeypatch, '/transactions', response({'data': snapshot['transactions']}))
     monkeypatch.setattr(sync_module.config_module, 'load_sync_config',

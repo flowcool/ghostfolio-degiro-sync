@@ -136,32 +136,6 @@ def test_optional_net_totals_checked(snapshot):
     assert convert(snapshot)[0]['fee'] == .165
 
 
-def test_missing_brokerage_checks_reported_net_total(snapshot):
-    row = snapshot['transactions'][0]
-    del row['feeInBaseCurrency']
-    row['totalPlusFeeInBaseCurrency'] = '18.13'
-    assert convert(snapshot)[0]['fee'] == .165
-    row['totalPlusFeeInBaseCurrency'] = '18.16'
-    with pytest.raises(RuntimeError, match='Inconsistent DEGIRO net execution total'):
-        convert(snapshot)
-
-
-@pytest.mark.parametrize('autofx,total', [('-0.10', '-0.05'), ('0.01', '-0.10'), ('-0.10', '0.01')])
-def test_missing_brokerage_preserves_all_fee_sign_checks(snapshot, autofx, total):
-    row = snapshot['transactions'][0]
-    del row['feeInBaseCurrency']
-    row.update(autoFxFeeInBaseCurrency=autofx, totalFeesInBaseCurrency=total)
-    with pytest.raises(RuntimeError, match='Inconsistent DEGIRO execution fees'):
-        convert(snapshot)
-
-
-def test_missing_brokerage_with_zero_fees(snapshot):
-    row = snapshot['transactions'][0]
-    del row['feeInBaseCurrency']
-    row.update(autoFxFeeInBaseCurrency=0, totalFeesInBaseCurrency=0)
-    assert convert(snapshot)[0]['fee'] == 0
-
-
 def test_timezone_day_shift_and_dst_are_preserved(snapshot):
     row = snapshot['transactions'][0]
     row['date'] = '2026-01-02T00:15:00+01:00'
@@ -180,20 +154,6 @@ def test_equal_overlap_kept_once_but_individual_fills_remain(snapshot):
     snapshot['transactions'][1]['price'] = 9
     with pytest.raises(RuntimeError, match='Conflicting'):
         convert(snapshot)
-
-
-@pytest.mark.parametrize('reverse', [False, True])
-def test_overlap_accepts_only_equivalent_missing_brokerage(snapshot, reverse):
-    reported = snapshot['transactions'][0]
-    absent = {key: value for key, value in reported.items() if key != 'feeInBaseCurrency'}
-    snapshot['transactions'] = [absent, reported] if reverse else [reported, absent]
-    before = deepcopy(snapshot['transactions'])
-    assert len(convert(snapshot)) == 1
-    assert snapshot['transactions'] == before
-    for changed in (None, True, '-0.04'):
-        reported['feeInBaseCurrency'] = changed
-        with pytest.raises(RuntimeError, match='Conflicting'):
-            convert(snapshot)
 
 
 def test_identity_scoped_by_source_and_target(snapshot):
